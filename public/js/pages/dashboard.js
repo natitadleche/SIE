@@ -1,8 +1,9 @@
 /*
- * Dashboard Administrativo (dashboard.html) — solo JefeAdmin / Admin.
- *  - Asistencia semanal: derivada de GET /api/jefe/asistencia-obras (real).
- *  - Todo lo demás: mock.js (sin endpoint), marcado con "Datos de ejemplo".
- * Gráficas en SVG/HTML propio (como en Stitch), sin librerías.
+ * Pantalla del Panel de Control para jefes y administradores (dashboard.html).
+ * Muestra un resumen general de toda la empresa:
+ * - Asistencia de la última semana (con datos reales).
+ * - Obras, presupuestos, herramientas, materiales y préstamos pendientes (con datos de ejemplo mientras se terminan de conectar).
+ * Las gráficas se dibujan directamente en la página sin usar programas externos.
  */
 import { montarLayout } from '../layout.js';
 import * as api from '../api.js';
@@ -11,19 +12,20 @@ import {
   claveDia, aFecha, formatoFechaCorta, formatoMXN,
 } from '../utils.js';
 
+// Carga el menú lateral y la barra superior, y verifica que el usuario tenga permiso de jefe
 const sesion = montarLayout('dashboard', 'Dashboard Administrativo');
-const $ = (id) => document.getElementById(id);
+const $ = (id) => document.getElementById(id); // Atajo para encontrar espacios en la pantalla por su nombre
 const DIAS_CORTOS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
-const fmt = (n) => Number(n).toLocaleString('es-MX');
+const fmt = (n) => Number(n).toLocaleString('es-MX'); // Pone comas a los números grandes (ejemplo: 1,500)
 
-/** Encabezado común de cada tarjeta de gráfica. */
+// Dibuja el título superior que llevan todas las tarjetas de gráficas
 function encabezado(kicker, titulo, extra = '') {
   return html`<div class="flex flex-wrap items-start justify-between gap-space-sm mb-space-lg">
     <div><p class="text-label-sm uppercase text-secondary tracking-wider">${kicker}</p>
     <h2 class="text-title-lg text-on-surface">${titulo}</h2></div>${extra}</div>`;
 }
 
-/** Ejecuta una carga por sección: muestra carga, error con reintento o el resultado. */
+// Controla la carga de cada cuadro por separado: muestra el círculo girando, un aviso de error si falla, o los datos listos
 async function seccion(id, cabecera, cargar, pintarDatos) {
   const el = $(id);
   pintar(el, html`${cabecera}${estadoCarga()}`);
@@ -33,13 +35,16 @@ async function seccion(id, cabecera, cargar, pintarDatos) {
 }
 
 /* =====================================================================
- * Aviso de bitácoras sin sincronizar (mock)
+ * AVISO DE BITÁCORAS PENDIENTES DE ENVIAR A NOTION
  * ===================================================================== */
 async function cargarBanner() {
   const r = await api.resumenBitacorasHoy();
   if (!r.ok) { pintar($('banner-bitacoras'), ''); return; }
+  
+  // Calcula cuántas bitácoras de hoy faltan por sincronizar; si ya están todas, oculta el aviso
   const pendientes = r.data.registradas - r.data.sincronizadas_notion;
   if (pendientes <= 0) { pintar($('banner-bitacoras'), ''); return; }
+  
   pintar($('banner-bitacoras'), html`<div class="flex flex-col sm:flex-row sm:items-center gap-space-md p-space-md rounded-lg border bg-aviso-tinte border-aviso-borde text-aviso-texto" role="status">
     <span class="w-10 h-10 shrink-0 rounded bg-white/70 inline-flex items-center justify-center"><span class="material-symbols-outlined">sync_problem</span></span>
     <div class="flex-1"><p class="text-title-md">${pendientes} ${pendientes === 1 ? 'bitácora de hoy' : 'bitácoras de hoy'} sin sincronizar con Notion</p>
@@ -48,7 +53,7 @@ async function cargarBanner() {
 }
 
 /* =====================================================================
- * Tarjetas de resumen (mock)
+ * TARJETAS SUPERIORES CON LOS TOTALES DE LA EMPRESA
  * ===================================================================== */
 function tarjetaResumen({ titulo, icono, valor, unidad, desglose }) {
   return html`<article class="bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 p-space-lg flex flex-col gap-space-sm">
@@ -62,11 +67,12 @@ function tarjetaResumen({ titulo, icono, valor, unidad, desglose }) {
   </article>`;
 }
 
-/** Cuenta elementos por el campo `estado`. */
+// Agrupa una lista y cuenta cuántos elementos hay de cada estado (ejemplo: 3 Disponibles, 2 En uso)
 function contarPorEstado(lista) {
   return lista.reduce((m, x) => { m[x.estado] = (m[x.estado] || 0) + 1; return m; }, {});
 }
 
+// Pide al mismo tiempo los totales de obras, personal, herramientas y vehículos para llenar las 4 tarjetas de arriba
 async function cargarResumen() {
   pintar($('resumen'), html`<div class="col-span-full bg-surface-container-lowest border border-linea rounded-lg">${estadoCarga()}</div>`);
   const [ro, rp, rh, rv] = await Promise.all([api.obras(), api.resumenPlantilla(), api.herramientas(), api.vehiculos()]);
@@ -95,15 +101,19 @@ async function cargarResumen() {
 }
 
 /* =====================================================================
- * Presupuesto por obra: barras horizontales, un solo tono (mock)
+ * GRÁFICA DE BARRAS HORIZONTALES: PRESUPUESTO POR OBRA
  * ===================================================================== */
 function cargarPresupuesto() {
   const cab = encabezado('Obras', 'Presupuesto por obra (MXN)', chipDemo());
   return seccion('graf-presupuesto', cab, api.obras, (el, r) => {
+    // Ordena las obras de la más cara a la más económica
     const filas = [...r.data].sort((a, b) => b.presupuesto - a.presupuesto);
     if (filas.length === 0) { pintar(el, html`${cab}${estadoVacio('Sin obras registradas')}`); return; }
+    
+    // Toma el presupuesto más alto como el 100% del ancho y suma todos para mostrar el total abajo
     const max = Math.max(...filas.map((o) => o.presupuesto));
     const total = filas.reduce((s, o) => s + Number(o.presupuesto), 0);
+    
     pintar(el, html`${cab}
       <ul class="flex flex-col gap-space-md">${filas.map((o) => {
         const pct = Math.max(1, (o.presupuesto / max) * 100);
@@ -123,12 +133,12 @@ function cargarPresupuesto() {
 }
 
 /* =====================================================================
- * Asistencia de los últimos 7 días: línea + área (REAL)
+ * GRÁFICA DE LÍNEA: ASISTENCIA DE LOS ÚLTIMOS 7 DÍAS
  * ===================================================================== */
 function cargarAsistenciaSemanal() {
   const cab = encabezado('Asistencia', 'Personal con entrada, últimos 7 días');
   return seccion('graf-asistencia', cab, api.asistenciaObras, (el, r) => {
-    // Personas distintas con registro por día
+    // Prepara los últimos 7 días (desde hace 6 días hasta hoy) y cuenta cuántas personas distintas entraron cada día
     const dias = [];
     for (let n = 6; n >= 0; n--) {
       const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - n);
@@ -144,8 +154,7 @@ function cargarAsistenciaSemanal() {
       return;
     }
 
-    // Geometría del SVG
-    // viewBox cercano al ancho real de la tarjeta para que el texto se lea a ~11px.
+    // Calcula las medidas y posiciones de cada punto para dibujar la línea y el sombreado de la gráfica
     const W = 380; const H = 190; const izq = 26; const der = 22; const arr = 12; const abj = 24;
     const maxY = Math.max(2, ...valores);
     const x = (i) => izq + (i * (W - izq - der)) / 6;
@@ -177,12 +186,14 @@ function cargarAsistenciaSemanal() {
 }
 
 /* =====================================================================
- * Materiales más usados (mock) — sin barras: cada material tiene su unidad
+ * LISTA DE MATERIALES MÁS USADOS EN EL MES
  * ===================================================================== */
 function cargarMateriales() {
   const cab = encabezado('Almacén', 'Materiales más usados este mes', chipDemo());
   return seccion('materiales', cab, api.consumoMateriales, (el, r) => {
     if (r.data.length === 0) { pintar(el, html`${cab}${estadoVacio('Sin consumo registrado este mes')}`); return; }
+    
+    // Muestra una lista numerada con el nombre de cada material y cuánto se gastó en su propia unidad (metros, piezas, etc.)
     pintar(el, html`${cab}<ul class="divide-y divide-linea">${r.data.map((m, i) => html`<li class="py-space-sm flex items-center gap-space-md">
       <span class="w-7 h-7 shrink-0 rounded-full bg-surface-container text-label-md text-primary-container inline-flex items-center justify-center tabular">${i + 1}</span>
       <span class="flex-1 min-w-0 text-body-md text-on-surface">${m.material}</span>
@@ -194,8 +205,7 @@ function cargarMateriales() {
 }
 
 /* =====================================================================
- * Herramientas por estado: dona (mock)
- * Paleta validada (dataviz/validate_palette.js): verde, azul, ámbar de DESIGN.md.
+ * GRÁFICA DE DONA: HERRAMIENTAS POR ESTADO
  * ===================================================================== */
 const COLORES_ESTADO = { Disponible: '#16A34A', Prestada: '#0284C7', 'En mantenimiento': '#CA8A04' };
 
@@ -207,7 +217,7 @@ function cargarHerramientas() {
     const conteo = contarPorEstado(r.data);
     const orden = Object.keys(COLORES_ESTADO).filter((k) => conteo[k]).concat(Object.keys(conteo).filter((k) => !COLORES_ESTADO[k]));
 
-    // Segmentos con stroke-dasharray y 2px de separación
+    // Calcula el tamaño y color de cada rebanada del anillo circular según el porcentaje de herramientas
     const R = 60; const C = 2 * Math.PI * R; const SEP = 2;
     let acumulado = 0;
     const segmentos = orden.map((k) => {
@@ -236,7 +246,7 @@ function cargarHerramientas() {
 }
 
 /* =====================================================================
- * Actividad reciente (mock)
+ * HISTORIAL DE MOVIMIENTOS RECIENTES EN EL SISTEMA
  * ===================================================================== */
 const ICONO_ACTIVIDAD = { bitacora: 'photo_camera', prestamo: 'construction', vehiculo: 'local_shipping' };
 
@@ -244,6 +254,8 @@ function cargarActividad() {
   const cab = encabezado('Registro', 'Actividad reciente', chipDemo());
   return seccion('actividad', cab, api.actividadReciente, (el, r) => {
     if (r.data.length === 0) { pintar(el, html`${cab}${estadoVacio('Sin actividad reciente')}`); return; }
+    
+    // Muestra tarjetas con los últimos eventos ocurridos (fotos de bitácoras, préstamos o uso de vehículos)
     pintar(el, html`${cab}<ul class="flex flex-col gap-space-sm">${r.data.map((a) => html`<li class="flex gap-space-md p-space-md rounded bg-surface-container-low border border-linea">
       <span class="w-10 h-10 shrink-0 rounded bg-primary-container text-white inline-flex items-center justify-center"><span class="material-symbols-outlined text-[20px]">${ICONO_ACTIVIDAD[a.tipo] || 'info'}</span></span>
       <div class="flex-1 min-w-0">
@@ -255,15 +267,17 @@ function cargarActividad() {
 }
 
 /* =====================================================================
- * Préstamos sin devolver (mock)
+ * LISTA DE HERRAMIENTAS PRESTADAS SIN DEVOLVER
  * ===================================================================== */
-const DIAS_ALERTA = 7;
+const DIAS_ALERTA = 7; // Días límite antes de marcar un préstamo como retrasado
 
 function cargarPrestamos() {
   const cab = encabezado('Herramientas', 'Préstamos sin devolver', chipDemo());
   return seccion('prestamos', cab, api.prestamosAbiertos, (el, r) => {
     if (r.data.length === 0) { pintar(el, html`${cab}${estadoVacio('Sin préstamos abiertos')}`); return; }
     const hoy = aFecha(claveDia());
+    
+    // Calcula cuántos días lleva prestada cada herramienta y la pinta en rojo si ya pasó más de una semana
     pintar(el, html`${cab}<ul class="flex flex-col gap-space-sm">${r.data.map((p) => {
       const dias = Math.round((hoy - aFecha(p.fecha_prestamo)) / 86400000);
       const vencido = dias > DIAS_ALERTA;
@@ -281,11 +295,11 @@ function cargarPrestamos() {
 }
 
 /* =====================================================================
- * Arranque
+ * ENCENDIDO DE LA PANTALLA
  * ===================================================================== */
 function iniciar() {
   if (!sesion) return;
-  // Cada tarjeta reintenta solo su propia carga.
+  // Conecta el botón "Reintentar" de cada cuadro y manda cargar todas las gráficas al mismo tiempo
   const secciones = {
     resumen: cargarResumen, 'graf-presupuesto': cargarPresupuesto, 'graf-asistencia': cargarAsistenciaSemanal,
     materiales: cargarMateriales, 'graf-herramientas': cargarHerramientas, actividad: cargarActividad, prestamos: cargarPrestamos,

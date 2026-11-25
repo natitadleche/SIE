@@ -1,18 +1,19 @@
 /*
- * Capa de acceso a datos. Las páginas NUNCA llaman a fetch directamente:
- * usan estas funciones. Todas regresan { ok, data, error, mock }.
- *
- * Las funciones marcadas con TODO(endpoint) todavía regresan datos de
- * mock.js; para conectarlas a la BD solo hay que cambiar su cuerpo aquí.
+ * Puente de comunicación entre las pantallas y el servidor.
+ * Ninguna pantalla pide información directamente: todas usan estas funciones.
+ * Siempre entregan una respuesta ordenada con: si funcionó, los datos, el error (si hubo) y el código de respuesta.
  */
-import * as mock from './mock.js';
 
-/* ---------- Indicador de conexión (lo escucha layout.js) ---------- */
+/* =====================================================================
+ * 1. VIGILANCIA DE INTERNET Y MENSAJES DE ERROR CLAROS
+ * ===================================================================== */
+
+// Avisa a toda la aplicación si hay buena conexión, si falló el servidor o si se fue el internet
 function avisarConexion(estado) {
-  // estado: 'ok' | 'error' (el servidor respondió con error) | 'offline'
   window.dispatchEvent(new CustomEvent('sie:conexion', { detail: { estado } }));
 }
 
+// Traduce los números de error del servidor a frases fáciles de entender para el usuario
 function mensajePorEstado(status) {
   if (status === 401) return 'Credenciales incorrectas.';
   if (status === 404) return 'El recurso solicitado no existe.';
@@ -20,48 +21,52 @@ function mensajePorEstado(status) {
   return 'Ocurrió un error inesperado.';
 }
 
-/** Envoltura de fetch con manejo uniforme de errores. */
+// Función principal que envía cualquier petición al servidor, espera la respuesta y revisa que no haya fallos
 async function solicitar(ruta, { metodo = 'GET', cuerpo } = {}) {
   try {
+    // Prepara el paquete de envío indicando que esperamos recibir información ordenada
     const opciones = { method: metodo, headers: { Accept: 'application/json' } };
+    
+    // Si llevamos datos para guardar (como un formulario), los empaqueta en formato de texto estructurado
     if (cuerpo !== undefined) {
       opciones.headers['Content-Type'] = 'application/json';
       opciones.body = JSON.stringify(cuerpo);
     }
+    
+    // Envía la petición al servidor y espera su respuesta
     const res = await fetch(ruta, opciones);
     let json = null;
-    try { json = await res.json(); } catch { /* respuesta sin JSON */ }
+    try { json = await res.json(); } catch { /* Si la respuesta viene vacía, continúa sin trabarse */ }
 
+    // Actualiza el indicador visual de conexión según cómo respondió el servidor
     avisarConexion(res.status >= 500 ? 'error' : 'ok');
+
+    // Si algo salió mal o el servidor rechazó la acción, prepara el mensaje de error correspondiente
     if (!res.ok || !json || json.success === false) {
-      // En 5xx el servidor solo dice "Error interno"; se muestra un texto más claro.
       const error = res.status >= 500 ? mensajePorEstado(res.status) : (json && json.message) || mensajePorEstado(res.status);
       return { ok: false, data: null, error, status: res.status };
     }
+    
+    // Si todo salió bien, entrega los datos listos para mostrarse en pantalla
     return { ok: true, data: json, error: null, status: res.status };
   } catch {
+    // Si se cortó el internet o el servidor está apagado, avisa que estamos sin conexión
     avisarConexion('offline');
     return { ok: false, data: null, error: 'No se pudo conectar con el servidor.', status: 0 };
   }
 }
 
-/** Respuesta simulada para secciones sin endpoint (con pequeña espera). */
-function simulado(datos, espera = 250) {
-  return new Promise((resolver) =>
-    setTimeout(() => resolver({ ok: true, data: structuredClone(datos), error: null, mock: true }), espera));
-}
-
 /* =====================================================================
- * Endpoints REALES (server.js)
+ * 2. ACCESO DE USUARIOS Y TAREAS PRINCIPALES
  * ===================================================================== */
 
-/** POST /api/login → { id_usuario, nombre, rol } */
+// Envía teléfono y contraseña para iniciar sesión y devuelve los datos del usuario si son correctos
 export async function login(telefono, password) {
   const r = await solicitar('/api/login', { metodo: 'POST', cuerpo: { telefono, password } });
   return r.ok ? { ...r, data: r.data.user } : r;
 }
 
-/** POST /api/registrar → { message } (el rol 'Personal' lo fuerza el procedimiento) */
+// Envía los datos de un formulario para crear la cuenta de un trabajador nuevo
 export async function registrarTrabajador({ nombre, telefono, contacto, sabe_manejar, password }) {
   const r = await solicitar('/api/registrar', {
     metodo: 'POST',
@@ -70,163 +75,112 @@ export async function registrarTrabajador({ nombre, telefono, contacto, sabe_man
   return r.ok ? { ...r, data: { message: r.data.message } } : r;
 }
 
-/** GET /api/jefe/asistencia-obras → filas de Vista_Control_Asistencia_Admin (máx. 50) */
+// Pide la lista general de asistencias para que el jefe las revise
 export async function asistenciaObras() {
   const r = await solicitar('/api/jefe/asistencia-obras');
   return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
-/**
- * GET /api/trabajador/asignaciones → filas de Vista_Mis_Asignaciones.
- * La vista NO filtra por usuario (regresa las de todo el personal), así que
- * se filtra aquí por id_usuario. Debe corregirse en el backend.
- */
+// Pide las obras o tareas que tiene asignadas un trabajador específico
 export async function misAsignaciones(idUsuario) {
-  const r = await solicitar('/api/trabajador/asignaciones');
-  if (!r.ok) return r;
-  const filas = (r.data.data || []).filter((f) => String(f.id_usuario) === String(idUsuario));
-  return { ...r, data: filas };
+  const r = await solicitar(`/api/trabajador/asignaciones?id_usuario=${idUsuario}`);
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
 /* =====================================================================
- * Secciones SIN endpoint (datos de mock.js)
+ * 3. CONSULTAS DE INFORMACIÓN, ASISTENCIA Y CATÁLOGOS
  * ===================================================================== */
 
-/** Resumen de bitácoras del día (Panel General). */
-export function resumenBitacorasHoy() {
-  // TODO(endpoint): GET /api/bitacoras/resumen-hoy
-  //   SELECT COUNT(*) AS registradas, SUM(sincronizado_notion) AS sincronizadas_notion
-  //   FROM BITACORAS WHERE fecha = CURDATE();
-  return simulado(mock.resumenBitacorasHoy);
+// Consulta cuántos reportes se hicieron hoy y cuántos ya se enviaron a Notion
+export async function resumenBitacorasHoy() {
+  const r = await solicitar('/api/bitacoras/resumen-hoy');
+  return r.ok ? { ...r, data: r.data.data || { registradas: 0, sincronizadas_notion: 0 } } : r;
 }
 
-/** Registro de asistencia de hoy del usuario (Mi Asistencia). */
-export function miAsistenciaHoy(idUsuario) {
-  // TODO(endpoint): GET /api/asistencia/hoy?id_usuario=…
-  //   SELECT fecha, hora_entrada, hora_salida, ubicacion
-  //   FROM ASISTENCIA_DIARIA WHERE id_usuario = ? AND fecha = CURDATE();
-  void idUsuario;
-  return simulado(mock.miAsistenciaHoy);
+// Revisa si el trabajador ya marcó su entrada o salida el día de hoy
+export async function miAsistenciaHoy(idUsuario) {
+  const r = await solicitar(`/api/asistencia/hoy?id_usuario=${idUsuario}`);
+  return r.ok ? { ...r, data: r.data.data || {} } : r;
 }
 
-/** Historial de asistencias del usuario (Mi Asistencia). */
-export function historialAsistencia(idUsuario) {
-  // TODO(endpoint): GET /api/asistencia/historial?id_usuario=…
-  //   SELECT ad.fecha, ad.hora_entrada, ad.hora_salida, ad.ubicacion, o.nombre AS obra
-  //   FROM ASISTENCIA_DIARIA ad
-  //   LEFT JOIN ASIGNACION_OBRAS ao ON ao.id_usuario = ad.id_usuario AND ao.fecha = ad.fecha
-  //   LEFT JOIN OBRAS o ON o.id_obra = ao.id_obra
-  //   WHERE ad.id_usuario = ? ORDER BY ad.fecha DESC LIMIT 30;
-  void idUsuario;
-  return simulado(mock.historialAsistencia);
+// Trae el historial de los últimos días de asistencia de un trabajador
+export async function historialAsistencia(idUsuario) {
+  const r = await solicitar(`/api/asistencia/historial?id_usuario=${idUsuario}`);
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
-/** Respuesta común para acciones que todavía no tienen endpoint. */
-const pendiente = () => Promise.resolve({
-  ok: false, data: null, pendiente: true, error: 'Funcionalidad pendiente de endpoint.',
-});
-
-/** Registrar entrada del día. */
-export function registrarEntrada(idUsuario, ubicacion) {
-  // TODO(endpoint): POST /api/asistencia/entrada  { id_usuario, ubicacion }
-  //   INSERT INTO ASISTENCIA_DIARIA (id_usuario, fecha, hora_entrada, ubicacion)
-  //   VALUES (?, CURDATE(), CURTIME(), ?);
-  void idUsuario; void ubicacion;
-  return pendiente();
+// Guarda la hora de entrada y la ubicación actual del trabajador
+export async function registrarEntrada(idUsuario, ubicacion) {
+  const r = await solicitar('/api/asistencia/entrada', {
+    metodo: 'POST', cuerpo: { id_usuario: idUsuario, ubicacion }
+  });
+  return r;
 }
 
-/** Registrar salida del día. */
-export function registrarSalida(idUsuario) {
-  // TODO(endpoint): POST /api/asistencia/salida  { id_usuario }
-  //   UPDATE ASISTENCIA_DIARIA SET hora_salida = CURTIME()
-  //   WHERE id_usuario = ? AND fecha = CURDATE() AND hora_salida IS NULL;
-  void idUsuario;
-  return pendiente();
+// Guarda la hora de salida del trabajador al terminar su jornada
+export async function registrarSalida(idUsuario) {
+  const r = await solicitar('/api/asistencia/salida', {
+    metodo: 'POST', cuerpo: { id_usuario: idUsuario }
+  });
+  return r;
 }
 
-/** Listado de obras con su cliente (Dashboard y Obras). */
-export function obras() {
-  // TODO(endpoint): GET /api/obras
-  //   SELECT o.*, c.nombre AS cliente,
-  //     (SELECT COUNT(DISTINCT ao.id_usuario) FROM ASIGNACION_OBRAS ao WHERE ao.id_obra = o.id_obra) AS personal_asignado,
-  //     (SELECT COUNT(*) FROM USO_MATERIALES um WHERE um.id_obra = o.id_obra) AS materiales_registrados
-  //   FROM OBRAS o LEFT JOIN CLIENTES c ON c.id_cliente = o.id_cliente ORDER BY o.fecha_inicio DESC;
-  const conCliente = mock.obras.map((o) => ({
-    ...o, cliente: (mock.clientes.find((c) => c.id_cliente === o.id_cliente) || {}).nombre || null,
-  }));
-  return simulado(conCliente);
+// Trae la lista completa de obras registradas
+export async function obras() {
+  const r = await solicitar('/api/obras');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
-/** Catálogo de clientes (formulario de obra). */
-export function clientes() {
-  // TODO(endpoint): GET /api/clientes  →  SELECT id_cliente, nombre, rfc FROM CLIENTES ORDER BY nombre;
-  return simulado(mock.clientes);
+// Trae la lista completa de clientes
+export async function clientes() {
+  const r = await solicitar('/api/clientes');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
-/** Alta de obra: se valida en el cliente, pero todavía no se envía. */
-export function crearObra(datos) {
-  // TODO(endpoint): POST /api/obras  { nombre, direccion, presupuesto, fecha_inicio, estado, id_cliente }
-  //   INSERT INTO OBRAS (nombre, direccion, presupuesto, fecha_inicio, estado, id_cliente)
-  //   VALUES (?, ?, ?, ?, ?, ?);
-  void datos;
-  return pendiente();
+// Envía la información para registrar una obra nueva
+export async function crearObra(datos) {
+  const r = await solicitar('/api/obras', { metodo: 'POST', cuerpo: datos });
+  return r;
 }
 
-/** Plantilla por rol (Dashboard). */
-export function resumenPlantilla() {
-  // TODO(endpoint): GET /api/personal/resumen
-  //   SELECT rol, COUNT(*) AS total, SUM(sabe_manejar) AS saben_manejar FROM USUARIOS GROUP BY rol;
-  return simulado(mock.resumenPlantilla);
+// Consulta cuántos empleados hay en total y cuántos saben conducir
+export async function resumenPlantilla() {
+  const r = await solicitar('/api/personal/resumen');
+  return r.ok ? { ...r, data: r.data.data || {} } : r;
 }
 
-/** Herramientas con su estado (Dashboard). */
-export function herramientas() {
-  // TODO(endpoint): GET /api/herramientas  →  SELECT id_herramienta, nombre, numero_serie, estado FROM HERRAMIENTAS;
-  return simulado(mock.herramientas);
+// Trae el inventario de herramientas y su estado
+export async function herramientas() {
+  const r = await solicitar('/api/herramientas');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
-/** Vehículos con su estado (Dashboard). */
-export function vehiculos() {
-  // TODO(endpoint): GET /api/vehiculos  →  SELECT id_vehiculo, placas, modelo, estado FROM VEHICULOS;
-  return simulado(mock.vehiculos);
+// Trae la lista de vehículos y su estado
+export async function vehiculos() {
+  const r = await solicitar('/api/vehiculos');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
-/** Consumo de materiales del mes (Dashboard). */
-export function consumoMateriales() {
-  // TODO(endpoint): GET /api/materiales/consumo-mes
-  //   SELECT m.nombre AS material, m.unidad_medida AS unidad, SUM(um.cantidad) AS cantidad
-  //   FROM USO_MATERIALES um JOIN MATERIALES m ON m.id_material = um.id_material
-  //   WHERE um.fecha >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
-  //   GROUP BY m.id_material ORDER BY cantidad DESC LIMIT 5;
-  return simulado(mock.consumoMateriales);
+// Consulta el gasto de materiales del mes
+export async function consumoMateriales() {
+  const r = await solicitar('/api/materiales/consumo-mes');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
-/** Préstamos de herramienta sin devolver (Dashboard). */
-export function prestamosAbiertos() {
-  // TODO(endpoint): GET /api/prestamos/abiertos
-  //   SELECT h.nombre AS herramienta, u.nombre AS trabajador, o.nombre AS obra, ph.fecha_prestamo
-  //   FROM PRESTAMO_HERRAMIENTAS ph
-  //   JOIN HERRAMIENTAS h ON h.id_herramienta = ph.id_herramienta
-  //   JOIN USUARIOS u ON u.id_usuario = ph.id_usuario
-  //   JOIN OBRAS o ON o.id_obra = ph.id_obra
-  //   WHERE ph.fecha_devolucion IS NULL ORDER BY ph.fecha_prestamo;
-  return simulado(mock.prestamosAbiertos);
+// Consulta qué herramientas están prestadas y aún no se devuelven
+export async function prestamosAbiertos() {
+  const r = await solicitar('/api/prestamos/abiertos');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
-/** Actividad reciente (Dashboard). */
-export function actividadReciente() {
-  // TODO(endpoint): GET /api/actividad-reciente
-  //   (SELECT 'bitacora' AS tipo, b.fecha, u.nombre, o.nombre AS obra, b.comentarios AS detalle FROM BITACORAS b …)
-  //   UNION ALL (SELECT 'prestamo', ph.fecha_prestamo, … FROM PRESTAMO_HERRAMIENTAS ph …)
-  //   UNION ALL (SELECT 'vehiculo', av.fecha, … FROM ASIGNACION_VEHICULOS av …)
-  //   ORDER BY fecha DESC LIMIT 10;
-  return simulado(mock.actividadReciente);
+// Trae la lista de los últimos movimientos realizados en el sistema
+export async function actividadReciente() {
+  const r = await solicitar('/api/actividad-reciente');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
-/** Listado de personal (página Personal). */
-export function personal() {
-  // TODO(endpoint): GET /api/personal
-  //   SELECT id_usuario, nombre, telefono, contacto_emergencia, sabe_manejar, rol FROM USUARIOS ORDER BY nombre;
-  //   (Nunca devolver la columna password.)
-  return simulado(mock.personal);
+// Trae el directorio completo de todos los trabajadores
+export async function personal() {
+  const r = await solicitar('/api/personal');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
 }

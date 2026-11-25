@@ -1,23 +1,35 @@
 <!DOCTYPE html>
+<!-- Indica que la página está escrita en español -->
 <html lang="es">
 <head>
+  <!-- Asegura que se muestren bien los acentos y se adapte a pantallas de celulares y computadoras -->
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Título e icono pequeño que aparecen en la pestaña del navegador -->
   <title>Iniciar sesión · SCOSIE</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  
+  <!-- Carga el tipo de letra y los dibujos/iconos de la pantalla -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block" rel="stylesheet">
+  
+  <!-- Carga los colores, tamaños y el diseño visual del proyecto -->
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="js/tailwind.config.js"></script>
   <link rel="stylesheet" href="css/app.css">
 </head>
+
 <body class="min-h-screen bg-surface text-on-surface font-sans antialiased">
+  <!-- Divide la pantalla en dos partes en computadora (izquierda informativa, derecha formulario) y una sola en celular -->
   <div class="min-h-screen grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
 
-    <!-- Panel de marca (solo pantallas grandes) -->
+    <!-- =====================================================================
+         LADO IZQUIERDO: PRESENTACIÓN DEL SISTEMA (Solo se muestra en computadoras)
+         ===================================================================== -->
     <section class="hidden lg:flex flex-col justify-between bg-nav text-white p-space-3xl relative overflow-hidden" aria-hidden="true">
+      <!-- Logotipo y nombre del sistema -->
       <div class="flex items-center gap-space-sm">
         <span class="w-10 h-10 rounded bg-electrico inline-flex items-center justify-center">
           <span class="material-symbols-outlined icono-relleno">bolt</span>
@@ -28,6 +40,7 @@
         </span>
       </div>
 
+      <!-- Título completo del sistema y lista de sus 6 funciones principales -->
       <div class="max-w-md">
         <p class="text-label-sm uppercase text-electrico tracking-wider mb-space-sm">Instalaciones eléctricas de baja tensión</p>
         <h1 class="text-headline-xl">Sistema de Control y Organización de Servicios e Instalaciones Eléctricas</h1>
@@ -43,16 +56,18 @@
 
       <p class="text-body-sm text-nav-texto/70">Proyecto académico · Base de Datos</p>
 
-      <!-- Decoración: retícula tipo plano eléctrico -->
+      <!-- Dibujo decorativo de cuadrícula en el fondo -->
       <div class="pointer-events-none absolute inset-0 opacity-[0.06]"
            style="background-image: linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px); background-size: 32px 32px;"></div>
     </section>
 
-    <!-- Formulario -->
+    <!-- =====================================================================
+         LADO DERECHO: FORMULARIO PARA ENTRAR AL SISTEMA
+         ===================================================================== -->
     <main class="flex flex-col justify-center px-margin-mobile py-space-3xl sm:px-margin-desktop">
       <div class="w-full max-w-md mx-auto">
 
-        <!-- Marca compacta (móvil y tablet) -->
+        <!-- Logotipo compacto que solo aparece cuando se abre la página desde un celular -->
         <div class="lg:hidden flex items-center gap-space-sm mb-space-2xl">
           <span class="w-10 h-10 rounded bg-nav text-white inline-flex items-center justify-center" aria-hidden="true">
             <span class="material-symbols-outlined icono-relleno text-electrico">bolt</span>
@@ -67,36 +82,46 @@
         <h2 class="mt-space-xs text-headline-lg-mobile sm:text-headline-lg text-primary">Iniciar sesión</h2>
         <p class="mt-space-xs text-body-md text-on-surface-variant">Ingresa con el teléfono y la contraseña registrados en el sistema.</p>
 
-        <!-- Avisos: sesión cerrada / sin permiso -->
+        <!-- Espacio oculto donde aparece un mensaje si el usuario cerró sesión o intentó entrar sin permiso -->
         <div id="aviso-motivo" class="hidden mt-space-lg"></div>
 
+        <!-- Formulario de acceso -->
         <form id="form-login" class="mt-space-xl bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 p-space-xl flex flex-col gap-space-lg" novalidate>
+          
+          <!-- CAJA 1: TELÉFONO -->
           <div class="flex flex-col gap-space-xs">
             <label for="login-telefono" class="text-label-sm uppercase text-archivo-texto">Teléfono</label>
             <div class="relative">
               <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[20px] text-apagado" aria-hidden="true">call</span>
+              <!-- Abre automáticamente el teclado numérico en celulares -->
               <input id="login-telefono" name="telefono" type="tel" inputmode="numeric" autocomplete="username" required maxlength="20"
                      class="w-full h-12 md:h-10 pl-10 pr-3 rounded border border-slate-300 bg-white text-body-md text-nav tabular focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none"
                      placeholder="10 dígitos">
             </div>
+            <!-- Espacio donde aparece el aviso si el teléfono está vacío o mal escrito -->
             <p id="error-telefono" class="hidden text-body-sm text-peligro-texto"></p>
           </div>
 
+          <!-- CAJA 2: CONTRASEÑA -->
           <div class="flex flex-col gap-space-xs">
             <label for="login-password" class="text-label-sm uppercase text-archivo-texto">Contraseña</label>
             <div class="relative">
               <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[20px] text-apagado" aria-hidden="true">lock</span>
               <input id="login-password" name="password" type="password" autocomplete="current-password" required
                      class="w-full h-12 md:h-10 pl-10 pr-12 rounded border border-slate-300 bg-white text-body-md text-nav focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+              <!-- Botón con dibujo de ojo para mostrar u ocultar lo que se escribió en la contraseña -->
               <button type="button" id="ver-password" class="absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 inline-flex items-center justify-center rounded text-apagado hover:text-nav" aria-label="Mostrar contraseña" aria-pressed="false">
                 <span class="material-symbols-outlined text-[20px]">visibility</span>
               </button>
             </div>
+            <!-- Espacio donde aparece el aviso si no se escribió contraseña -->
             <p id="error-password" class="hidden text-body-sm text-peligro-texto"></p>
           </div>
 
+          <!-- Cuadro rojo donde se avisa si los datos son incorrectos o si falló la conexión -->
           <div id="error-login" class="hidden" role="alert"></div>
 
+          <!-- Botón azul principal para enviar los datos y entrar -->
           <button type="submit" id="btn-entrar"
                   class="h-12 md:h-10 w-full inline-flex items-center justify-center gap-space-sm rounded bg-primary-container hover:bg-nav text-white text-title-md transition-colors disabled:opacity-60 disabled:cursor-wait">
             <span class="material-symbols-outlined text-[20px]" id="btn-entrar-icono">login</span>
@@ -104,6 +129,7 @@
           </button>
         </form>
 
+        <!-- Aviso informativo para usuarios que aún no tienen cuenta -->
         <p class="mt-space-lg text-body-sm text-on-surface-variant">
           ¿No tienes cuenta? Las altas de personal las realiza la administración.
         </p>
@@ -111,6 +137,7 @@
     </main>
   </div>
 
+  <!-- Carga el archivo 'login.js' encargado de revisar los datos y conectar con el servidor al presionar "Entrar" -->
   <script type="module" src="js/pages/login.js"></script>
 </body>
 </html>

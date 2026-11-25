@@ -1,9 +1,9 @@
 /*
- * Panel General (panel.html).
- *  - JefeAdmin / Admin: KPI y tabla desde GET /api/jefe/asistencia-obras.
- *  - Personal: sus asignaciones desde GET /api/trabajador/asignaciones
- *    (filtradas en el cliente por id_usuario; ver nota en api.js).
- *  - Bitácoras del día: mock.js (sin endpoint).
+ * Pantalla principal al entrar al sistema: Panel General (panel.html).
+ * Cambia su contenido dependiendo de quién entró:
+ * - Si es Jefe o Administrador: muestra cuántas personas asistieron hoy, qué obras tienen gente 
+ *   y una tabla con filtros para revisar las entradas y salidas.
+ * - Si es Trabajador de campo: muestra únicamente sus obras asignadas y qué herramientas tiene prestadas.
  */
 import { montarLayout } from '../layout.js';
 import { esAdministrativo, ETIQUETAS_ROL } from '../session.js';
@@ -13,11 +13,13 @@ import {
   esHoy, claveDia, formatoFechaLarga, formatoFechaCorta, formatoHora,
 } from '../utils.js';
 
+// Carga el menú lateral y la barra superior, y verifica que el usuario haya iniciado sesión
 const sesion = montarLayout('panel', 'Panel General');
-const $ = (id) => document.getElementById(id);
-const capitalizar = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+const $ = (id) => document.getElementById(id); // Atajo para encontrar espacios en la pantalla por su nombre
+const capitalizar = (t) => t.charAt(0).toUpperCase() + t.slice(1); // Pone la primera letra en mayúscula
 
-/** Arranque de la página (se invoca al final del módulo, ya declaradas las constantes). */
+// Punto de arranque: escribe el saludo con el nombre del usuario, su puesto y la fecha de hoy,
+// y decide si carga la vista de jefe o la vista de trabajador
 function iniciar() {
   if (!sesion) return;
   $('saludo-nombre').textContent = sesion.nombre;
@@ -34,12 +36,12 @@ function iniciar() {
 }
 
 /* =====================================================================
- * Componentes compartidos
+ * PIEZAS VISUALES REUTILIZABLES (Tarjetas, círculos de fotos y textos)
  * ===================================================================== */
 
 const CLASE_TARJETA = 'bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1';
 
-/** Tarjeta KPI. `valor` grande; si `textoLargo` es true se usa tamaño menor. */
+// Dibuja una tarjeta superior de resumen con un número grande, un dibujo y opcionalmente una barra de porcentaje
 function tarjetaKpi({ titulo, icono, valor, unidad = '', nota = '', barra = null, demo = false, textoLargo = false }) {
   const tamano = textoLargo ? 'text-title-lg' : 'text-headline-xl-mobile md:text-headline-xl';
   const pct = barra === null ? null : Math.max(0, Math.min(100, Math.round(barra)));
@@ -60,6 +62,7 @@ function tarjetaKpi({ titulo, icono, valor, unidad = '', nota = '', barra = null
   </article>`;
 }
 
+// Dibuja cuadros grises parpadeantes como "esqueleto" mientras llegan los datos reales
 function esqueletoKpis(n) {
   const una = html`<div class="${CLASE_TARJETA} p-space-lg h-[150px] animate-pulse flex flex-col gap-space-md">
     <div class="h-3 w-1/2 rounded bg-surface-container"></div><div class="h-8 w-1/3 rounded bg-surface-container"></div>
@@ -67,10 +70,10 @@ function esqueletoKpis(n) {
   return html`${Array.from({ length: n }, () => una)}`;
 }
 
-/** Envuelve un estado (carga/vacío/error) para que ocupe toda la cuadrícula. */
+// Hace que un mensaje de carga o error ocupe todo el ancho disponible de la pantalla
 const celdaCompleta = (contenido) => html`<div class="col-span-full ${CLASE_TARJETA}">${contenido}</div>`;
 
-/** Fila de avatares superpuestos (máx. 4 + contador). */
+// Muestra hasta 4 círculos con iniciales encimados uno sobre otro; si hay más personas, agrega un "+2", "+3", etc.
 function grupoAvatares(nombres) {
   const visibles = nombres.slice(0, 4);
   const resto = nombres.length - visibles.length;
@@ -80,7 +83,7 @@ function grupoAvatares(nombres) {
   </div>`;
 }
 
-/** Tarjeta de obra (imagen local + datos reales). */
+// Dibuja la tarjeta visual de una obra con imagen de fondo, etiqueta de estado, título y sus detalles abajo
 function tarjetaObra({ nombre, etiqueta, cuerpo }) {
   return html`<article class="${CLASE_TARJETA} hover:shadow-elev-2 transition-shadow overflow-hidden flex flex-col">
     <div class="relative h-28 bg-nav">
@@ -93,28 +96,33 @@ function tarjetaObra({ nombre, etiqueta, cuerpo }) {
   </article>`;
 }
 
+// Dibuja un pequeño bloque con un título gris arriba y un dato abajo (ejemplo: "Primera entrada" -> "08:00")
 const dato = (titulo, valor) => html`<div class="min-w-0">
   <dt class="text-label-sm uppercase text-on-surface-variant">${titulo}</dt>
   <dd class="text-body-md text-on-surface tabular break-words">${valor}</dd></div>`;
 
 /* =====================================================================
- * Vista JefeAdmin / Admin
+ * VISTA PARA JEFES Y ADMINISTRADORES
  * ===================================================================== */
 
+// Guarda en memoria los registros de asistencia y qué filtro o búsqueda tiene escrita el jefe en la tabla
 const estadoTabla = { filas: [], vista: 'hoy', filtro: 'todos', busqueda: '' };
 
-/** Clasifica una fila de asistencia. */
+// Revisa si el trabajador ya salió, sigue trabajando hoy, o si olvidó registrar su salida en días pasados
 function clasificar(f) {
   if (f.hora_salida) return 'salida';
   return esHoy(f.fecha) ? 'turno' : 'sin-salida';
 }
 
+// Etiquetas de color para cada estado de asistencia
 const ESTADOS = {
   turno: () => badge('En turno', 'proceso', { punto: true }),
   salida: () => badge('Salida registrada', 'ok'),
   'sin-salida': () => badge('Sin salida registrada', 'peligro'),
 };
 
+// Carga toda la información para el jefe: pide las asistencias y las bitácoras, arma las 4 tarjetas de resumen,
+// agrupa a los trabajadores por obra y prepara la tabla inferior
 async function cargarAdmin() {
   $('obras-kicker').textContent = 'Despliegue técnico';
   $('titulo-obras').textContent = 'Obras con personal hoy';
@@ -122,6 +130,7 @@ async function cargarAdmin() {
   pintar($('obras'), celdaCompleta(estadoCarga('Cargando obras…')));
   pintar($('seccion-tabla'), estadoCarga('Cargando asistencia…'));
 
+  // Pide al mismo tiempo la lista de asistencias y el resumen de bitácoras de hoy
   const [asis, bit] = await Promise.all([api.asistenciaObras(), api.resumenBitacorasHoy()]);
 
   if (!asis.ok) {
@@ -132,6 +141,7 @@ async function cargarAdmin() {
     return;
   }
 
+  // Separa solo los registros de hoy y calcula los totales
   const filas = asis.data;
   const hoy = filas.filter((f) => esHoy(f.fecha));
   const personasHoy = new Set(hoy.map((f) => `${f.empleado}|${f.telefono}`)).size;
@@ -142,7 +152,7 @@ async function cargarAdmin() {
     ? `· Personal registrado hoy en ${obrasHoy.size} ${obrasHoy.size === 1 ? 'obra' : 'obras'}`
     : '· Aún no hay registros de asistencia hoy';
 
-  // --- KPI (3 reales + 1 mock) ---
+  // Dibuja las 4 tarjetas superiores con los indicadores del día
   pintar($('kpis'), html`
     ${tarjetaKpi({ titulo: 'Personal que asistió hoy', icono: 'groups', valor: personasHoy, unidad: personasHoy === 1 ? 'persona' : 'personas',
       nota: `${hoy.length} ${hoy.length === 1 ? 'registro' : 'registros'} de entrada hoy` })}
@@ -156,7 +166,7 @@ async function cargarAdmin() {
       : celdaCompleta(estadoError(bit.error, { reintentar: false }))}
   `);
 
-  // --- Tarjetas de obra (agrupadas desde la asistencia de hoy) ---
+  // Agrupa a los trabajadores por la obra donde están trabajando hoy para dibujar una tarjeta por cada obra
   const porObra = new Map();
   hoy.filter((f) => f.obra_actual).forEach((f) => {
     if (!porObra.has(f.obra_actual)) porObra.set(f.obra_actual, []);
@@ -188,11 +198,12 @@ async function cargarAdmin() {
     })}`);
   }
 
-  // --- Tabla de asistencia ---
+  // Guarda los registros y arma la tabla interactiva de asistencias
   estadoTabla.filas = filas;
   montarTablaAdmin();
 }
 
+// Dibuja la estructura de la tabla de asistencias (buscador, pestañas de Hoy/Historial y botones de filtro)
 function montarTablaAdmin() {
   pintar($('seccion-tabla'), html`
     <div class="p-space-lg flex flex-col lg:flex-row lg:items-start gap-space-md border-b border-linea">
@@ -221,6 +232,7 @@ function montarTablaAdmin() {
     <p id="tabla-pie" class="px-space-lg py-space-sm text-body-sm text-on-surface-variant border-t border-linea"></p>
   `);
 
+  // Activa los clics en las pestañas, el buscador de texto y los botones de filtro
   $('seccion-tabla').querySelectorAll('[data-vista]').forEach((b) =>
     b.addEventListener('click', () => { estadoTabla.vista = b.dataset.vista; estadoTabla.filtro = 'todos'; renderTablaAdmin(); }));
   $('tabla-buscar').addEventListener('input', (e) => { estadoTabla.busqueda = e.target.value.trim().toLowerCase(); renderTablaAdmin(); });
@@ -231,18 +243,19 @@ function montarTablaAdmin() {
   renderTablaAdmin();
 }
 
+// Filtra los registros según lo que eligió el jefe y dibuja las filas de la tabla (en PC) o tarjetas (en celular)
 function renderTablaAdmin() {
   const { vista, filtro, busqueda } = estadoTabla;
   const base = vista === 'hoy' ? estadoTabla.filas.filter((f) => esHoy(f.fecha)) : estadoTabla.filas;
 
-  // Pestañas
+  // Ilumina la pestaña activa ("Hoy" o "Historial reciente")
   $('seccion-tabla').querySelectorAll('[data-vista]').forEach((b) => {
     const activa = b.dataset.vista === vista;
     b.setAttribute('aria-selected', String(activa));
     b.className = `px-space-md h-9 rounded text-label-md ${activa ? 'bg-surface-container-lowest text-primary shadow-elev-1' : 'text-on-surface-variant hover:text-on-surface'}`;
   });
 
-  // Filtros con conteo
+  // Calcula cuántos registros hay por cada estado y dibuja los botones de filtro rápido
   const cuenta = (fn) => base.filter(fn).length;
   const filtros = [
     ['todos', 'Todos', base.length],
@@ -255,7 +268,7 @@ function renderTablaAdmin() {
     ${filtros.map(([id, texto, n]) => html`<button type="button" data-filtro="${id}" aria-pressed="${id === filtro}"
       class="h-8 px-space-sm rounded-full text-label-md border ${id === filtro ? 'bg-primary-container text-white border-primary-container' : 'bg-white text-on-surface-variant border-outline-variant hover:border-outline'}">${texto} (${n})</button>`)}`);
 
-  // Aplicar filtro y búsqueda
+  // Aplica el filtro seleccionado y la palabra escrita en el buscador
   let visibles = base;
   if (filtro === 'sin-obra') visibles = visibles.filter((f) => !f.obra_actual);
   else if (filtro !== 'todos') visibles = visibles.filter((f) => clasificar(f) === filtro);
@@ -284,7 +297,7 @@ function renderTablaAdmin() {
     : html`<span class="text-on-surface-variant">${esHoy(f.fecha) ? 'En turno…' : '—'}</span>`;
 
   pintar($('tabla-cuerpo'), html`
-    <!-- Tabla (tablet y escritorio) -->
+    <!-- Vista de tabla para computadora y tablet -->
     <div class="hidden md:block overflow-x-auto">
       <table class="tabla-sie w-full text-left">
         <thead class="bg-slate-50 border-b-2 border-linea">
@@ -315,7 +328,7 @@ function renderTablaAdmin() {
         </tbody>
       </table>
     </div>
-    <!-- Lista (móvil) -->
+    <!-- Vista de lista compacta para celular -->
     <ul class="md:hidden divide-y divide-linea">
       ${visibles.map((f) => html`<li class="p-space-md flex flex-col gap-space-sm">
         <div class="flex items-center gap-space-sm">${avatar(f.empleado)}
@@ -335,9 +348,11 @@ function renderTablaAdmin() {
 }
 
 /* =====================================================================
- * Vista Personal
+ * VISTA PARA TRABAJADORES DE CAMPO
  * ===================================================================== */
 
+// Carga la información personal del trabajador: qué obra le toca hoy, cuántas obras ha tenido
+// y qué herramientas tiene bajo su resguardo
 async function cargarPersonal() {
   $('obras-kicker').textContent = 'Mis obras';
   $('titulo-obras').textContent = 'Obras asignadas';
@@ -354,6 +369,7 @@ async function cargarPersonal() {
     return;
   }
 
+  // Ordena sus asignaciones de la más reciente a la más antigua y agrupa los datos por obra
   const filas = [...r.data].sort((a, b) => claveDia(b.fecha_asignacion).localeCompare(claveDia(a.fecha_asignacion)));
   const obras = new Map();
   filas.forEach((f) => {
@@ -368,6 +384,7 @@ async function cargarPersonal() {
 
   $('saludo-resumen').textContent = obraHoy.length ? `· Hoy estás asignado a ${obraHoy.join(', ')}` : '· No tienes asignación de obra para hoy';
 
+  // Dibuja las 3 tarjetas superiores de resumen para el trabajador
   pintar($('kpis'), html`
     ${tarjetaKpi({ titulo: 'Obras asignadas', icono: 'precision_manufacturing', valor: obras.size, unidad: obras.size === 1 ? 'obra' : 'obras',
       nota: `${filas.length ? new Set(filas.map((f) => claveDia(f.fecha_asignacion))).size : 0} días con asignación` })}
@@ -377,6 +394,7 @@ async function cargarPersonal() {
       nota: 'Préstamos registrados en tus obras' })}
   `);
 
+  // Dibuja las tarjetas visuales de cada obra donde ha trabajado
   $('obras-nota').textContent = `${obras.size} ${obras.size === 1 ? 'obra' : 'obras'}`;
   if (obras.size === 0) {
     pintar($('obras'), celdaCompleta(estadoVacio('No tienes obras asignadas',
@@ -403,7 +421,7 @@ async function cargarPersonal() {
     })}`);
   }
 
-  // Tabla: mis asignaciones
+  // Dibuja la tabla inferior con el detalle por fecha de sus obras y herramientas
   pintar($('seccion-tabla'), html`
     <div class="p-space-lg border-b border-linea">
       <h2 class="text-headline-md text-on-surface">Mis asignaciones</h2>

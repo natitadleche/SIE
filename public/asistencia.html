@@ -1,24 +1,31 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
+  <!-- Configuración básica para que se lean bien los acentos y se adapte a celulares y computadoras -->
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Título que aparece en la pestaña del navegador y su pequeño icono -->
   <title>Mi Asistencia · SCOSIE</title>
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  
+  <!-- Carga el tipo de letra y los iconos visuales (reloj, palomitas, personas, etc.) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block" rel="stylesheet">
+  
+  <!-- Carga los estilos, colores y el diseño visual de la pantalla -->
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="js/tailwind.config.js"></script>
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body class="sie-protegida bg-surface text-on-surface font-sans antialiased">
-  <!-- Sidebar y barra superior los inserta js/layout.js -->
+  <!-- Aquí arriba y a la izquierda se colocan automáticamente el menú lateral y la barra superior -->
+  
   <main id="sie-main" class="sie-main">
     <div class="px-margin-mobile md:px-margin xl:px-margin-desktop py-space-xl flex flex-col gap-space-xl max-w-[1600px]">
 
-      <!-- Encabezado + pestañas -->
+      <!-- Título principal de la pantalla y botones para cambiar de vista (solo visibles para jefes) -->
       <header class="flex flex-col lg:flex-row lg:items-end gap-space-lg">
         <div class="flex-1">
           <p class="text-label-sm uppercase text-secondary tracking-wider flex items-center gap-1">
@@ -26,6 +33,7 @@
           </p>
           <h1 class="mt-space-xs text-headline-xl-mobile md:text-headline-xl text-primary">Registro de asistencia</h1>
         </div>
+        <!-- Pestañas para elegir entre "Mi check-in" y "Monitor general" -->
         <div id="pestanas" class="hidden p-1 rounded-lg bg-surface-container self-start lg:self-auto" role="tablist" aria-label="Vista">
           <button type="button" role="tab" data-vista="individual" class="inline-flex items-center gap-space-xs h-10 px-space-md rounded text-label-md">
             <span class="material-symbols-outlined text-[18px]">badge</span>Mi check-in
@@ -36,21 +44,22 @@
         </div>
       </header>
 
-      <!-- ===================== Vista individual ===================== -->
+      <!-- ===================== PANTALLA 1: ASISTENCIA PERSONAL DEL TRABAJADOR ===================== -->
       <section id="vista-individual" class="grid grid-cols-1 lg:grid-cols-3 gap-gutter-sm md:gap-gutter" aria-label="Mi check-in">
 
-        <!-- Tarjeta principal -->
+        <!-- Tarjeta grande de la izquierda para checar entrada y salida -->
         <article class="lg:col-span-2 bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 overflow-hidden">
+          <!-- Franja decorativa de colores arriba de la tarjeta -->
           <div class="flex h-1.5" aria-hidden="true"><span class="flex-[5] bg-secondary"></span><span class="flex-1 bg-on-tertiary-container"></span><span class="flex-[6] bg-primary"></span></div>
           <div class="p-space-lg md:p-space-xl flex flex-col gap-space-lg">
 
-            <!-- Usuario + estatus -->
+            <!-- Espacio donde se muestran el nombre del trabajador y si ya entró o salió hoy -->
             <div class="flex flex-col sm:flex-row sm:items-center gap-space-md">
               <div id="ind-usuario" class="flex items-center gap-space-md flex-1 min-w-0"></div>
               <div id="ind-estatus" class="sm:min-w-[220px] rounded bg-surface-container-low border border-linea px-space-md py-space-sm"></div>
             </div>
 
-            <!-- Reloj + obra vigente -->
+            <!-- Recuadro con el reloj grande en vivo y la obra asignada para hoy -->
             <div class="rounded-lg bg-surface-container-low border border-linea p-space-lg grid grid-cols-1 md:grid-cols-2 gap-space-lg items-center">
               <div>
                 <p class="text-label-sm uppercase text-on-surface-variant">Hora local del dispositivo</p>
@@ -60,11 +69,13 @@
                 </p>
                 <p id="fecha-grande" class="mt-space-sm text-body-lg text-on-surface"></p>
               </div>
+              <!-- Espacio donde aparece el nombre y dirección de la obra del día -->
               <div id="ind-obra" class="bg-surface-container-lowest border border-linea rounded p-space-md"></div>
             </div>
 
-            <!-- Botones de registro -->
+            <!-- Los dos botones grandes para registrar entrada y salida -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-space-md">
+              <!-- Botón azul oscuro para marcar la entrada -->
               <button type="button" id="btn-entrada" class="group text-left rounded-lg bg-primary hover:bg-nav text-white p-space-lg shadow-elev-2 transition-colors flex flex-col gap-space-md min-h-[150px]">
                 <span class="flex items-start justify-between w-full">
                   <span class="w-12 h-12 rounded bg-white/10 inline-flex items-center justify-center"><span class="material-symbols-outlined text-[28px]">login</span></span>
@@ -75,6 +86,7 @@
                   <span class="block text-body-sm text-primary-fixed-dim">Guarda la hora de entrada y la ubicación del día</span>
                 </span>
               </button>
+              <!-- Botón claro para marcar la salida al terminar el turno -->
               <button type="button" id="btn-salida" class="group text-left rounded-lg bg-surface-container-low border border-linea text-primary p-space-lg transition-colors flex flex-col gap-space-md min-h-[150px] hover:border-outline-variant">
                 <span class="flex items-start justify-between w-full">
                   <span class="w-12 h-12 rounded bg-white border border-linea inline-flex items-center justify-center text-peligro"><span class="material-symbols-outlined text-[28px]">logout</span></span>
@@ -87,16 +99,17 @@
               </button>
             </div>
 
-            <!-- Ubicación registrada -->
+            <!-- Recuadro inferior que muestra la ubicación donde se registró la entrada -->
             <div id="ind-ubicacion" class="rounded-lg bg-surface-container-low border border-linea p-space-md"></div>
           </div>
         </article>
 
-        <!-- Columna lateral -->
+        <!-- Columna derecha con estadísticas y consejos de seguridad -->
         <div class="flex flex-col gap-gutter-sm md:gap-gutter">
+          <!-- Cuadro donde se cargan los días trabajados y horas acumuladas del mes -->
           <article id="ind-metricas" class="bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 p-space-lg"></article>
 
-          <!-- Recordatorio de seguridad (contenido informativo estático) -->
+          <!-- Tarjeta azul fija con las reglas de seguridad eléctrica antes de empezar a trabajar -->
           <article class="relative overflow-hidden rounded-lg bg-primary text-white p-space-lg shadow-elev-2">
             <p class="text-label-sm uppercase text-secondary-fixed-dim flex items-center gap-1">
               <span class="material-symbols-outlined text-[16px]">health_and_safety</span>Recordatorio de seguridad
@@ -112,7 +125,7 @@
           </article>
         </div>
 
-        <!-- Historial -->
+        <!-- Tabla inferior con el historial de asistencias de los últimos días -->
         <article class="lg:col-span-3 bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 overflow-hidden">
           <div class="p-space-lg border-b border-linea flex flex-wrap items-start justify-between gap-space-sm">
             <div>
@@ -121,13 +134,17 @@
             </div>
             <span id="historial-chip"></span>
           </div>
+          <!-- Aquí se dibuja la tabla con las fechas y horas -->
           <div id="ind-historial"></div>
         </article>
       </section>
 
-      <!-- ===================== Vista monitor (JefeAdmin / Admin) ===================== -->
+      <!-- ===================== PANTALLA 2: MONITOR GENERAL (Oculta por defecto, solo para jefes) ===================== -->
       <section id="vista-monitor" class="hidden flex-col gap-gutter-sm md:gap-gutter" aria-label="Monitor general">
+        <!-- Espacio para las 3 tarjetas de resumen (total de entradas, en turno y con ubicación) -->
         <div id="mon-resumen" class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm md:gap-gutter"></div>
+        
+        <!-- Tabla con la lista de todos los trabajadores que entraron hoy -->
         <article class="bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 overflow-hidden">
           <div class="p-space-lg border-b border-linea">
             <h2 class="text-headline-md text-on-surface">Monitor general de cuadrillas</h2>
@@ -138,6 +155,8 @@
       </section>
     </div>
   </main>
+
+  <!-- Aquí es donde esta página manda llamar al archivo 'asistencia.js' para que cobre vida y llene todos los espacios vacíos -->
   <script type="module" src="js/pages/asistencia.js"></script>
 </body>
 </html>
