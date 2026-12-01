@@ -29,7 +29,7 @@
       <header>
         <p class="text-label-sm uppercase text-secondary tracking-wider">SCOSIE · Gestión operativa</p>
         <h1 class="mt-space-xs text-headline-xl-mobile md:text-headline-xl text-primary">Personal</h1>
-        <p class="mt-space-xs text-body-md text-on-surface-variant">Alta de trabajadores de campo. El rol <strong>Personal</strong> lo asigna la base de datos (procedimiento RegistrarTrabajador).</p>
+        <p class="mt-space-xs text-body-md text-on-surface-variant">Alta, edición y baja de trabajadores de campo. El rol <strong>Personal</strong> lo asigna la base de datos (procedimiento RegistrarTrabajador).</p>
       </header>
 
       <!-- Divide la pantalla en 2 columnas en computadora (izquierda para el formulario, derecha para las listas) -->
@@ -106,25 +106,134 @@
           </form>
         </section>
 
-        <!-- COLUMNA DERECHA: LISTADOS DE PERSONAL -->
+        <!-- COLUMNA DERECHA: REGISTRADOS EN ESTA SESIÓN Y CÓMO FUNCIONA LA BAJA -->
         <section class="lg:col-span-5 flex flex-col gap-gutter-sm md:gap-gutter">
           <!-- Tarjeta verde oculta: aparece solo cuando acabas de dar de alta a alguien en esta sesión -->
           <article id="registrados-sesion" class="hidden bg-ok-tinte border border-ok-borde rounded-lg p-space-lg"></article>
-          
-          <!-- Tarjeta con la lista completa de trabajadores registrados en el sistema -->
-          <article class="bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 overflow-hidden">
-            <div class="p-space-lg border-b border-linea flex items-start justify-between gap-space-sm">
-              <div><h2 class="text-title-lg text-on-surface">Personal registrado</h2>
-                <p class="text-body-sm text-on-surface-variant">Trabajadores de campo en USUARIOS.</p></div>
-              <span id="lista-chip"></span>
-            </div>
-            <!-- Aquí se dibuja la lista de nombres, teléfonos y etiquetas de quién sabe manejar -->
-            <div id="lista-personal"></div>
+
+          <!-- Explicación corta de qué pasa al dar de baja a un trabajador -->
+          <article class="bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 p-space-lg">
+            <h2 class="text-title-lg text-on-surface flex items-center gap-space-xs"><span class="material-symbols-outlined text-primary-container">person_off</span>Bajas de personal</h2>
+            <ul class="mt-space-sm flex flex-col gap-space-xs text-body-md text-on-surface-variant list-disc pl-5">
+              <li>Dar de baja <strong>no borra</strong> al trabajador: su asistencia, préstamos y obras se conservan.</li>
+              <li>No se puede dar de baja a quien tiene herramientas sin devolver.</li>
+              <li>Se quitan sus asignaciones de obra y de vehículo de <strong>mañana en adelante</strong>.</li>
+              <li>Ya no puede iniciar sesión ni aparece en los formularios de préstamos y asignaciones. Se puede reactivar.</li>
+            </ul>
           </article>
         </section>
       </div>
+
+      <!-- LISTA DE PERSONAL: búsqueda, filtro por estado y acciones (ancho completo) -->
+      <section aria-labelledby="titulo-lista" class="flex flex-col gap-space-sm">
+        <div class="flex flex-col md:flex-row md:items-end gap-space-sm">
+          <div class="flex-1">
+            <h2 id="titulo-lista" class="text-headline-md text-on-surface flex flex-wrap items-center gap-space-sm">Personal registrado <span id="lista-chip"></span></h2>
+            <p class="text-body-sm text-on-surface-variant">Solo las cuentas de rol Personal se pueden editar, dar de baja o reactivar.</p>
+          </div>
+        </div>
+
+        <!-- Búsqueda y filtro Activos / Bajas / Todos -->
+        <div class="bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 p-space-md flex flex-col md:flex-row md:items-center gap-space-sm">
+          <label class="relative block flex-1">
+            <span class="sr-only">Buscar trabajador</span>
+            <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[20px] text-apagado" aria-hidden="true">search</span>
+            <input id="f-buscar" type="search" placeholder="Buscar por nombre o teléfono…"
+                   class="w-full h-12 md:h-10 pl-10 pr-3 rounded border border-slate-300 bg-white text-body-md focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+          </label>
+          <div id="f-estado" role="group" aria-label="Filtrar por estado" class="grid grid-cols-3 md:flex gap-space-xs"></div>
+        </div>
+
+        <!-- Resultado de la última baja o reactivación (se queda visible hasta la siguiente acción) -->
+        <div id="lista-resultado" class="hidden" role="status"></div>
+        <p id="lista-info" class="text-body-sm text-on-surface-variant"></p>
+        <!-- Aquí se dibuja la tabla (escritorio) o las tarjetas (celular) del personal -->
+        <div id="lista-personal"></div>
+      </section>
     </div>
   </main>
+
+  <!-- ============ Modal: editar datos de un trabajador ============ -->
+  <div id="modal-editar" class="hidden fixed inset-0 z-[70] items-end sm:items-center justify-center p-0 sm:p-space-lg bg-[rgba(15,37,55,0.5)] backdrop-blur-[4px]">
+    <div role="dialog" aria-modal="true" aria-labelledby="ed-titulo" class="w-full sm:max-w-xl max-h-[92vh] flex flex-col bg-surface-container-lowest rounded-t-xl sm:rounded-lg shadow-elev-4">
+      <div class="p-space-lg border-b border-linea flex items-start gap-space-sm">
+        <div class="flex-1 min-w-0">
+          <p class="text-label-sm uppercase text-secondary tracking-wider">Editar trabajador</p>
+          <h2 id="ed-titulo" class="text-headline-md text-on-surface break-words">Trabajador</h2>
+          <p class="text-body-sm text-on-surface-variant">Los campos marcados con * son obligatorios. El rol no se puede cambiar.</p>
+        </div>
+        <button type="button" data-cerrar-modal class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded text-on-surface-variant hover:bg-surface-container" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <form id="form-editar" class="flex-1 overflow-y-auto p-space-lg grid grid-cols-1 sm:grid-cols-2 gap-space-lg" novalidate>
+        <div class="sm:col-span-2 flex flex-col gap-space-xs">
+          <label for="ed-nombre" class="text-label-sm uppercase text-archivo-texto">Nombre completo *</label>
+          <input id="ed-nombre" type="text" maxlength="150" autocomplete="off" required class="campo h-12 md:h-10 px-3 rounded border border-slate-300 bg-white text-body-md text-nav focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+          <p class="error-campo hidden text-body-sm text-peligro-texto" data-para="ed-nombre"></p>
+        </div>
+        <div class="flex flex-col gap-space-xs">
+          <label for="ed-telefono" class="text-label-sm uppercase text-archivo-texto">Teléfono *</label>
+          <input id="ed-telefono" type="tel" inputmode="numeric" maxlength="10" autocomplete="off" required placeholder="10 dígitos" class="campo h-12 md:h-10 px-3 rounded border border-slate-300 bg-white text-body-md text-nav tabular focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+          <p class="text-body-sm text-on-surface-variant">Es su usuario para iniciar sesión.</p>
+          <p class="error-campo hidden text-body-sm text-peligro-texto" data-para="ed-telefono"></p>
+        </div>
+        <div class="flex flex-col gap-space-xs">
+          <label for="ed-contacto" class="text-label-sm uppercase text-archivo-texto">Contacto de emergencia</label>
+          <input id="ed-contacto" type="text" maxlength="150" autocomplete="off" placeholder="Nombre y teléfono" class="campo h-12 md:h-10 px-3 rounded border border-slate-300 bg-white text-body-md text-nav focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+        </div>
+        <label for="ed-manejar" class="sm:col-span-2 flex items-center gap-space-md p-space-md rounded border border-linea bg-surface-container-low cursor-pointer">
+          <input id="ed-manejar" type="checkbox" class="w-5 h-5 accent-[#1E3A5F]">
+          <span class="flex-1"><span class="block text-title-md text-on-surface">Sabe manejar</span>
+            <span class="block text-body-sm text-on-surface-variant">Podrá recibir asignaciones de vehículo.</span></span>
+          <span class="material-symbols-outlined text-on-surface-variant">local_shipping</span>
+        </label>
+        <div id="ed-resultado" class="sm:col-span-2 hidden" role="alert"></div>
+      </form>
+      <div class="p-space-lg border-t border-linea flex flex-col-reverse sm:flex-row sm:justify-end gap-space-sm">
+        <button type="button" data-cerrar-modal class="h-12 md:h-10 px-space-lg rounded border border-slate-300 bg-white hover:bg-slate-50 text-primary-container text-label-md">Cancelar</button>
+        <button type="submit" id="ed-guardar" form="form-editar" class="h-12 md:h-10 px-space-lg rounded bg-primary-container hover:bg-nav text-white text-label-md inline-flex items-center justify-center gap-space-xs disabled:opacity-60">
+          <span class="material-symbols-outlined text-[20px]">save</span>Guardar cambios
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ Modal: restablecer la contraseña de un trabajador ============ -->
+  <div id="modal-password" class="hidden fixed inset-0 z-[70] items-end sm:items-center justify-center p-0 sm:p-space-lg bg-[rgba(15,37,55,0.5)] backdrop-blur-[4px]">
+    <div role="dialog" aria-modal="true" aria-labelledby="pw-titulo" class="w-full sm:max-w-md max-h-[92vh] flex flex-col bg-surface-container-lowest rounded-t-xl sm:rounded-lg shadow-elev-4">
+      <div class="p-space-lg border-b border-linea flex items-start gap-space-sm">
+        <div class="flex-1 min-w-0">
+          <p class="text-label-sm uppercase text-secondary tracking-wider">Restablecer contraseña</p>
+          <h2 id="pw-titulo" class="text-headline-md text-on-surface break-words">Trabajador</h2>
+          <p class="text-body-sm text-on-surface-variant">La contraseña anterior deja de funcionar. Comunícale la nueva al trabajador.</p>
+        </div>
+        <button type="button" data-cerrar-modal class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded text-on-surface-variant hover:bg-surface-container" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <form id="form-password" class="flex-1 overflow-y-auto p-space-lg flex flex-col gap-space-lg" novalidate>
+        <div class="flex flex-col gap-space-xs">
+          <label for="pw-nueva" class="text-label-sm uppercase text-archivo-texto">Contraseña nueva *</label>
+          <input id="pw-nueva" type="password" autocomplete="new-password" required minlength="6" class="campo h-12 md:h-10 px-3 rounded border border-slate-300 bg-white text-body-md text-nav focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+          <p class="text-body-sm text-on-surface-variant">Mínimo 6 caracteres.</p>
+          <p class="error-campo hidden text-body-sm text-peligro-texto" data-para="pw-nueva"></p>
+        </div>
+        <div class="flex flex-col gap-space-xs">
+          <label for="pw-confirmar" class="text-label-sm uppercase text-archivo-texto">Confirmar contraseña *</label>
+          <input id="pw-confirmar" type="password" autocomplete="new-password" required class="campo h-12 md:h-10 px-3 rounded border border-slate-300 bg-white text-body-md text-nav focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+          <p class="error-campo hidden text-body-sm text-peligro-texto" data-para="pw-confirmar"></p>
+        </div>
+        <div id="pw-resultado" class="hidden" role="alert"></div>
+      </form>
+      <div class="p-space-lg border-t border-linea flex flex-col-reverse sm:flex-row sm:justify-end gap-space-sm">
+        <button type="button" data-cerrar-modal class="h-12 md:h-10 px-space-lg rounded border border-slate-300 bg-white hover:bg-slate-50 text-primary-container text-label-md">Cancelar</button>
+        <button type="submit" id="pw-guardar" form="form-password" class="h-12 md:h-10 px-space-lg rounded bg-primary-container hover:bg-nav text-white text-label-md inline-flex items-center justify-center gap-space-xs disabled:opacity-60">
+          <span class="material-symbols-outlined text-[20px]">lock_reset</span>Guardar contraseña
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- Carga el archivo 'personal.js' encargado de revisar el formulario, guardar los nuevos registros y llenar las listas -->
   <script type="module" src="js/pages/personal.js"></script>

@@ -303,8 +303,29 @@ export async function actividadReciente() {
   return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
-// Trae el directorio completo de todos los trabajadores
-export async function personal() {
-  const r = await solicitar('/api/personal');
+// Trae el directorio de trabajadores. estado: 'activos' (por omisión), 'bajas' o 'todos'.
+// Los formularios de préstamos y asignaciones usan el valor por omisión: así nunca ofrecen a alguien dado de baja.
+export async function personal(estado = 'activos') {
+  const r = await solicitar(`/api/personal?estado=${encodeURIComponent(estado)}`);
   return r.ok ? { ...r, data: r.data.data || [] } : r;
+}
+
+// Guarda los cambios de un trabajador { nombre, telefono, contacto, sabe_manejar } (el rol no se edita)
+export async function actualizarTrabajador(id, datos) {
+  return solicitar(`/api/personal/${encodeURIComponent(id)}`, { metodo: 'PUT', cuerpo: datos });
+}
+
+// Le pone una contraseña nueva a un trabajador
+export async function restablecerPassword(id, password) {
+  return solicitar(`/api/personal/${encodeURIComponent(id)}/password`, { metodo: 'PUT', cuerpo: { password } });
+}
+
+// Da de baja a un trabajador (baja lógica; el servidor lo impide si tiene herramientas sin devolver)
+export async function darDeBajaTrabajador(id) {
+  return solicitar(`/api/personal/${encodeURIComponent(id)}/baja`, { metodo: 'PUT' });
+}
+
+// Reactiva a un trabajador dado de baja
+export async function reactivarTrabajador(id) {
+  return solicitar(`/api/personal/${encodeURIComponent(id)}/reactivar`, { metodo: 'PUT' });
 }

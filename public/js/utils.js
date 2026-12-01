@@ -229,7 +229,8 @@ export function mostrarAviso(mensaje, tono = 'info') {
 
 // Muestra una ventana para confirmar una acción delicada (por ejemplo, eliminar un registro).
 // Regresa una promesa que vale true si el usuario confirma y false si cancela, toca el fondo o presiona Escape.
-export function confirmar({ titulo = '¿Confirmar acción?', mensaje = '', textoBoton = 'Eliminar', tono = 'peligro' } = {}) {
+// icono: dibujo del círculo de la izquierda (si no se indica, 'delete' en tono peligro y 'help' en los demás).
+export function confirmar({ titulo = '¿Confirmar acción?', mensaje = '', textoBoton = 'Eliminar', tono = 'peligro', icono = null } = {}) {
   return new Promise((resolver) => {
     const focoPrevio = document.activeElement;
     const colorBoton = tono === 'peligro' ? 'bg-peligro hover:brightness-95' : 'bg-primary-container hover:bg-nav';
@@ -239,7 +240,7 @@ export function confirmar({ titulo = '¿Confirmar acción?', mensaje = '', texto
         class="w-full sm:max-w-md bg-surface-container-lowest rounded-t-xl sm:rounded-lg shadow-elev-4">
       <div class="p-space-lg flex items-start gap-space-md">
         <span class="w-10 h-10 shrink-0 rounded-full inline-flex items-center justify-center ${tono === 'peligro' ? 'bg-peligro-tinte text-peligro-texto' : 'bg-info-tinte text-info-texto'}">
-          <span class="material-symbols-outlined">${tono === 'peligro' ? 'delete' : 'help'}</span></span>
+          <span class="material-symbols-outlined">${icono || (tono === 'peligro' ? 'delete' : 'help')}</span></span>
         <div class="flex-1 min-w-0">
           <h2 id="sie-confirmar-titulo" class="text-title-lg text-on-surface">${titulo}</h2>
           <p id="sie-confirmar-mensaje" class="mt-1 text-body-md text-on-surface-variant">${mensaje}</p>

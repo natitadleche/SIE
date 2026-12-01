@@ -71,6 +71,6 @@ body { overscroll-behavior-y: none; }
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 
-/* Avisos flotantes (toast) */
-#sie-avisos { pointer-events: none; }
-#sie-avisos > * { pointer-events: auto; }
+/* Avisos flotantes (toast): no tienen botones, así que dejan pasar los clics
+   y no bloquean los botones que quedan debajo mientras se ven */
+#sie-avisos, #sie-avisos * { pointer-events: none; }
