@@ -23,7 +23,7 @@ Es un proyecto académico de la materia **Base de Datos**: el foco está en el m
 
 ### Para quién es
 
-- **Jefatura y administración de oficina:** registran obras y clientes, dan de alta al personal, controlan herramientas, vehículos y materiales, y revisan el avance del día en el dashboard.
+- **Jefatura y administración de oficina:** registran obras y clientes, dan de alta, editan y dan de baja al personal, controlan herramientas, vehículos y materiales, y revisan el avance del día en el dashboard.
 - **Personal de campo (electricistas):** registran su entrada y salida, y consultan la obra que les toca y las herramientas que tienen a su cargo.
 
 ### Roles
@@ -48,7 +48,7 @@ Los permisos por pantalla están en `PERMISOS` de `public/js/session.js`. Ver [L
 | Dashboard | `dashboard.html` | Totales, presupuesto por obra, asistencia de la última semana, materiales más usados en el mes, herramientas por estado, actividad reciente y préstamos sin devolver. |
 | Obras | `obras.html` | CRUD de obras, cierre de obra (estado `Terminada`) y expediente con cuadrilla, materiales y préstamos de cada obra. |
 | Clientes | `clientes.html` | CRUD de clientes, con acceso directo a sus obras. |
-| Personal | `personal.html` | Alta de trabajadores (procedimiento `RegistrarTrabajador`) y lista del personal. |
+| Personal | `personal.html` | Alta de trabajadores (procedimiento `RegistrarTrabajador`); lista con búsqueda y filtro Activos / Bajas / Todos; edición, restablecer contraseña, baja lógica y reactivación de las cuentas `Personal`. |
 | Herramientas | `herramientas.html` | CRUD del inventario, préstamo y devolución. |
 | Vehículos | `vehiculos.html` | CRUD de la flotilla y asignación de vehículo por día. |
 | Materiales | `materiales.html` | CRUD del catálogo, registro de uso en obra y usos recientes. |
@@ -159,6 +159,8 @@ erDiagram
         BOOLEAN sabe_manejar "DEFAULT FALSE"
         VARCHAR password "255, NOT NULL"
         VARCHAR rol "50, NOT NULL"
+        BOOLEAN activo "NOT NULL DEFAULT TRUE (baja lógica)"
+        DATE fecha_baja "NULL mientras está activo"
     }
     MATERIALES {
         INT id_material PK
@@ -235,6 +237,8 @@ erDiagram
 
 Ninguna llave foránea tiene `ON DELETE CASCADE`: MySQL rechaza borrar un registro que tiene historial, y la API traduce ese rechazo a un **409** (ver [Reglas de negocio](#reglas-de-negocio)).
 
+Los usuarios **nunca se borran**: no existe ningún `DELETE` sobre `USUARIOS`. Dar de baja a un trabajador es una **baja lógica** (`activo = FALSE` y `fecha_baja` con la fecha del día), así que su asistencia, sus préstamos y sus asignaciones pasadas siguen apuntando a él.
+
 ### Vistas
 
 | Vista | Para quién | Qué entrega | La usa |
@@ -242,6 +246,8 @@ Ninguna llave foránea tiene `ON DELETE CASCADE`: MySQL rechaza borrar un regist
 | `Vista_Mis_Asignaciones` | Personal | Obras asignadas a cada trabajador de rol `Personal` (fecha, obra, dirección) y las herramientas que tiene prestadas para esa obra (solo préstamos sin devolver: `fecha_devolucion IS NULL`). | `GET /api/trabajador/asignaciones` (Panel y Mi Asistencia) |
 | `Vista_Control_Asistencia_Admin` | Administración | Cada asistencia con el empleado, horas, ubicación, la obra asignada ese día y el vehículo asignado ese día. | `GET /api/jefe/asistencia-obras` (Panel, Dashboard y Monitor general) |
 | `Vista_Dictamenes_Jefe` | Jefatura | Clientes con sus obras, presupuesto, estado y bitácoras. | Ninguna pantalla todavía (bitácoras no implementadas). |
+
+Las vistas **no filtran por `activo`**: son historial, y un trabajador dado de baja debe seguir apareciendo con su nombre en la asistencia de días pasados. `Vista_Mis_Asignaciones` tampoco lo necesita, porque quien está dado de baja ya no puede iniciar sesión para consultarla.
 
 ### Procedimiento almacenado
 
@@ -255,7 +261,7 @@ Ninguna llave foránea tiene `ON DELETE CASCADE`: MySQL rechaza borrar un regist
 
 ## Reglas de negocio
 
-**Validación en el servidor.** El alta de trabajadores y los módulos de Obras, Clientes, Herramientas, Préstamos, Vehículos, Asignaciones de vehículo, Materiales y Uso de materiales pasan por un validador común (`validarDatos` en `server.js`). Revisa campos obligatorios, tipos, largos máximos según `creacion.sql`, fechas reales (rechaza `2026-02-30`), decimales dentro de `DECIMAL(10,2)` y listas cerradas de estados. Cualquier error responde **400** con un mensaje claro. Algunos ejemplos:
+**Validación en el servidor.** El alta y la edición de trabajadores y los módulos de Obras, Clientes, Herramientas, Préstamos, Vehículos, Asignaciones de vehículo, Materiales y Uso de materiales pasan por un validador común (`validarDatos` en `server.js`). Revisa campos obligatorios, tipos, largos máximos según `creacion.sql`, fechas reales (rechaza `2026-02-30`), decimales dentro de `DECIMAL(10,2)` y listas cerradas de estados. Cualquier error responde **400** con un mensaje claro. Algunos ejemplos:
 
 - **Obra:** nombre de al menos 5 caracteres; estado `Cotizada`, `En Proceso` o `Terminada`. Para cerrar una obra se cambia su estado a `Terminada`.
 - **Cliente:** RFC con formato mexicano; teléfono solo con dígitos y `+ ( ) -`.
@@ -263,7 +269,25 @@ Ninguna llave foránea tiene `ON DELETE CASCADE`: MySQL rechaza borrar un regist
 - **Uso de material:** cantidad mayor que 0 (mínimo 0.01) y fecha que no sea futura.
 - **Alta de trabajador:** nombre de al menos 3 caracteres, teléfono de 10 dígitos y contraseña de al menos 6 caracteres (sin recortar espacios). El teléfono es el usuario para iniciar sesión, por eso `USUARIOS.telefono` es `UNIQUE`: si ya existe, MySQL responde `ER_DUP_ENTRY` y la API contesta **409** "Ese teléfono ya está registrado."
 
-Las rutas originales de inicio de sesión y asistencia **no** usan este validador (ver [API](#api)).
+Las rutas originales de inicio de sesión y asistencia **no** usan este validador (ver [API](#api)), pero sí revisan que la cuenta esté activa (ver la regla siguiente).
+
+**Edición y baja lógica de trabajadores.** Solo se editan, se dan de baja y se reactivan cuentas con rol `Personal`. Las de `JefeAdmin` y `Admin` aparecen en la lista sin botones, y la API responde **403** si se intenta sobre ellas.
+
+- **Editar** (`PUT /api/personal/:id`): nombre, teléfono, contacto de emergencia y si sabe manejar, con las mismas reglas que el alta. **El rol no se edita.** El teléfono sigue siendo `UNIQUE`: si otra persona ya lo usa, responde **409** "Ese teléfono ya está registrado."
+- **Restablecer contraseña** (`PUT /api/personal/:id/password`): el jefe pone una contraseña nueva de al menos 6 caracteres, sin recortar espacios, igual que en el alta. Tiene su propio botón y su propio formulario, separado de "Editar".
+- **Editar o cambiar la contraseña de alguien dado de baja** responde **409** "El trabajador está dado de baja. Reactívalo primero para editarlo." La regla vive en el servidor, no solo en la pantalla.
+- **Dar de baja** (`PUT /api/personal/:id/baja`) se hace en **una transacción** que aparta al usuario con `SELECT … FOR UPDATE`:
+  - Si tiene herramientas sin devolver (`fecha_devolucion IS NULL`), responde **409** "Tiene herramientas sin devolver: <nombres>." y no cambia nada.
+  - Si ya estaba de baja, responde **409**.
+  - Si no, borra sus asignaciones de obra y de vehículo **posteriores a hoy** (`fecha > CURDATE()`); las de hoy y las pasadas son historial y se quedan. Después marca `activo = FALSE` y `fecha_baja = CURDATE()`. La respuesta dice cuántas asignaciones futuras se quitaron, y la pantalla lo muestra.
+- **Reactivar** (`PUT /api/personal/:id/reactivar`) pone `activo = TRUE` y `fecha_baja = NULL`. Responde **409** si ya estaba activo.
+
+Un trabajador dado de baja:
+- no puede iniciar sesión: **403** "Tu cuenta está dada de baja. Contacta a la administración.";
+- no puede registrar entrada ni salida (**403**);
+- no aparece en los selects de préstamos ni de asignación de vehículo, porque `GET /api/personal` devuelve por omisión solo activos. Si se manda su id, la API rechaza el alta con **400**. Préstamos y asignaciones leen al usuario con `LOCK IN SHARE MODE`, así que un alta que coincide con una baja espera a que la baja termine;
+- **sí** sigue apareciendo con su nombre en el historial: asistencias, actividad reciente, expediente de obra y préstamos pasados;
+- no cuenta en la plantilla: `GET /api/personal/resumen` y los KPIs del dashboard solo cuentan activos.
 
 **Préstamo y devolución de herramientas, en transacción.** `POST /api/prestamos` y `PUT /api/prestamos/:id/devolver` hacen todos sus pasos dentro de una transacción (`pool.getConnection` + `beginTransaction`). Si un paso falla, se hace `rollback` y no queda nada a medias.
 
@@ -321,7 +345,7 @@ cd C:\ruta\a\SIE
 
 ### 3. Cargar los datos de prueba
 
-`datos_prueba.sql` se ejecuta **una sola vez, después de `creacion.sql`**, sobre la base recién creada. No duplica las dos cuentas que ya inserta `creacion.sql`. Sus fechas son relativas a `CURDATE()`, así que siempre hay datos de hoy y de los 4 días anteriores.
+`datos_prueba.sql` se ejecuta **una sola vez, después de `creacion.sql`**, sobre la base recién creada. No duplica las dos cuentas que ya inserta `creacion.sql`. Sus fechas son relativas a `CURDATE()`, así que siempre hay datos de hoy y de los días anteriores.
 
 ```bat
 "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" -u root -p --default-character-set=utf8mb4 < database\datos_prueba.sql
@@ -348,6 +372,9 @@ Se inicia sesión con **teléfono** y **contraseña**.
 | `Personal` | Roberto Gómez López | `4430000002` | `roberto123` | `datos_prueba.sql` |
 | `Personal` | Mauricio López Torres (sabe manejar) | `4430000003` | `mauricio123` | `datos_prueba.sql` |
 | `Personal` | Alberto Pérez Castro | `4430000004` | `alberto123` | `datos_prueba.sql` |
+| `Personal` | Javier Ramírez Ortiz (**dado de baja**) | `4430000005` | `javier123` | `datos_prueba.sql` |
+
+> Javier está dado de baja a propósito: al iniciar sesión con sus datos, la API responde **403** y la pantalla muestra "Tu cuenta está dada de baja. Contacta a la administración." Se puede reactivar desde **Personal → Bajas**.
 
 > Las contraseñas de las cuentas gerenciales son literalmente el texto `hash_password_jefe` y `hash_password_admin`. No son hashes: el esquema guarda las contraseñas en texto plano (ver [Limitaciones conocidas](#limitaciones-conocidas)).
 
@@ -356,6 +383,7 @@ Se inicia sesión con **teléfono** y **contraseña**.
 - Personal: Carlos y Roberto trabajan en la obra 1; Mauricio y Alberto, en la obra 2.
 - Asistencia de hoy: Carlos, Roberto y Mauricio registraron entrada y aún no salida. Alberto no se ha presentado.
 - Carlos maneja la camioneta 1 todos los días y tiene un multímetro prestado.
+- Javier trabajó en la obra 1 hace 7 y 6 días (usó el megóhmetro y lo devolvió) y se le dio de baja hace 5 días. No inicia sesión ni aparece en los formularios, pero sigue en la cuadrilla de la obra 1, en el historial de préstamos y en la actividad reciente.
 - Hay además 3 materiales con 4 usos registrados y 4 herramientas (una `Dañada`).
 
 ---
@@ -368,10 +396,15 @@ Base: `http://localhost:3000/api`. Todas las rutas responden JSON y pueden respo
 
 | Método | Ruta | Descripción | Respuestas |
 |---|---|---|---|
-| POST | `/api/login` | Inicia sesión con `{ telefono, password }`; regresa `{ id_usuario, nombre, rol }`. | 200, 401 |
+| POST | `/api/login` | Inicia sesión con `{ telefono, password }`; regresa `{ id_usuario, nombre, rol }`. | 200, 401, 403 (cuenta dada de baja) |
 | POST | `/api/registrar` | Alta de trabajador `{ nombre, telefono, contacto, sabe_manejar, password }` con el procedimiento `RegistrarTrabajador` (rol `Personal`). | 201, 400, 409 (teléfono ya registrado) |
-| GET | `/api/personal` | Lista de usuarios, sin contraseñas. | 200 |
-| GET | `/api/personal/resumen` | Total de usuarios, cuántos saben manejar y conteo por rol (`por_rol`). | 200 |
+| GET | `/api/personal[?estado=activos\|bajas\|todos]` | Lista de usuarios, sin contraseñas, con `activo` y `fecha_baja`. Por omisión, solo activos. | 200, 400 |
+| GET | `/api/personal/resumen` | Usuarios **activos**: total, cuántos saben manejar y conteo por rol (`por_rol`). | 200 |
+| GET | `/api/personal/:id` | Un usuario, sin contraseña. | 200, 400, 404 |
+| PUT | `/api/personal/:id` | Edita `{ nombre, telefono, contacto, sabe_manejar }` de una cuenta `Personal` activa. | 200, 400, 403, 404, 409 (teléfono repetido o dado de baja) |
+| PUT | `/api/personal/:id/password` | Pone una contraseña nueva `{ password }` a una cuenta `Personal` activa. | 200, 400, 403, 404, 409 (dado de baja) |
+| PUT | `/api/personal/:id/baja` | Baja lógica en transacción: quita las asignaciones posteriores a hoy y marca `activo = FALSE`. | 200, 400, 403, 404, 409 (herramientas sin devolver o ya de baja) |
+| PUT | `/api/personal/:id/reactivar` | Reactiva una cuenta dada de baja. | 200, 400, 403, 404, 409 (ya activo) |
 
 ### Asistencia
 
@@ -379,8 +412,8 @@ Base: `http://localhost:3000/api`. Todas las rutas responden JSON y pueden respo
 |---|---|---|---|
 | GET | `/api/asistencia/hoy?id_usuario=N` | Entrada y salida de hoy del trabajador (vacías si aún no registra). | 200 |
 | GET | `/api/asistencia/historial?id_usuario=N` | Últimos 15 registros de asistencia, con la obra asignada ese día. | 200 |
-| POST | `/api/asistencia/entrada` | Registra la entrada de hoy `{ id_usuario, ubicacion }`. | 200, 400 (ya registró entrada hoy) |
-| POST | `/api/asistencia/salida` | Registra la salida de hoy `{ id_usuario }`. | 200, 400 (no hay entrada abierta) |
+| POST | `/api/asistencia/entrada` | Registra la entrada de hoy `{ id_usuario, ubicacion }`. | 200, 400 (ya registró entrada hoy o el usuario no existe), 403 (dado de baja) |
+| POST | `/api/asistencia/salida` | Registra la salida de hoy `{ id_usuario }`. | 200, 400 (no hay entrada abierta o el usuario no existe), 403 (dado de baja) |
 | GET | `/api/jefe/asistencia-obras` | Últimas 50 asistencias de todos (vista `Vista_Control_Asistencia_Admin`). | 200 |
 | GET | `/api/trabajador/asignaciones[?id_usuario=N]` | Obras asignadas y herramientas prestadas (vista `Vista_Mis_Asignaciones`). | 200 |
 
@@ -416,7 +449,7 @@ Base: `http://localhost:3000/api`. Todas las rutas responden JSON y pueden respo
 | DELETE | `/api/herramientas/:id` | Elimina una herramienta sin préstamos. | 200, 400, 404, 409 |
 | GET | `/api/prestamos[?id_obra=N]` | Últimos 50 préstamos (abiertos primero), opcionalmente solo de una obra. | 200, 400 |
 | GET | `/api/prestamos/abiertos` | Préstamos sin devolver. | 200 |
-| POST | `/api/prestamos` | Presta `{ id_herramienta, id_usuario, id_obra }` (transacción con `FOR UPDATE`). | 201, 400, 404, 409 |
+| POST | `/api/prestamos` | Presta `{ id_herramienta, id_usuario, id_obra }` (transacción con `FOR UPDATE`). El trabajador debe estar activo. | 201, 400, 404, 409 |
 | PUT | `/api/prestamos/:id/devolver` | Registra la devolución (transacción). | 200, 400, 404, 409 |
 
 ### Vehículos
@@ -429,7 +462,7 @@ Base: `http://localhost:3000/api`. Todas las rutas responden JSON y pueden respo
 | PUT | `/api/vehiculos/:id` | Actualiza un vehículo. | 200, 400, 404, 409 |
 | DELETE | `/api/vehiculos/:id` | Elimina un vehículo sin asignaciones. | 200, 400, 404, 409 |
 | GET | `/api/asignaciones-vehiculo[?fecha=AAAA-MM-DD]` | Asignaciones de un día (hoy si no se indica fecha). | 200, 400 |
-| POST | `/api/asignaciones-vehiculo` | Asigna `{ id_vehiculo, id_usuario, id_obra, fecha }` (transacción). | 201, 400, 409 |
+| POST | `/api/asignaciones-vehiculo` | Asigna `{ id_vehiculo, id_usuario, id_obra, fecha }` (transacción). El conductor debe estar activo. | 201, 400, 409 |
 | DELETE | `/api/asignaciones-vehiculo/:id` | Quita una asignación. | 200, 400, 404 |
 
 ### Materiales
@@ -468,6 +501,8 @@ Es un prototipo académico. Estas son sus limitaciones reales y cómo se resolve
 | En la **actividad reciente, el orden dentro del mismo día es aproximado**: préstamos y usos de material solo guardan la fecha, sin hora. | Agregar `creado_en DATETIME DEFAULT CURRENT_TIMESTAMP` a `PRESTAMO_HERRAMIENTAS` y `USO_MATERIALES` y ordenar por esa columna. |
 | La **ubicación de la asistencia es la obra asignada** ese día, no la posición real del trabajador. | Pedir la geolocalización del dispositivo al registrar la entrada (con consentimiento) y validarla contra la dirección de la obra. |
 | Las **listas de los formularios** (trabajadores y obras) se cargan **una sola vez** por página; un registro creado en otra pestaña no aparece hasta recargar. | Volver a pedirlas al abrir cada formulario, o invalidarlas cuando cambien los datos. |
+| Una **sesión ya abierta no se cierra al dar de baja al trabajador**, porque la API no maneja sesiones: la pestaña que ya tenía abierta sigue mostrando sus pantallas hasta que cierre sesión (aunque el servidor ya rechaza su asistencia y no puede volver a entrar). | Sesiones o JWT validados en cada petición, revisando `activo` en un middleware de Express. |
+| La **cuadrilla de cada obra (`ASIGNACION_OBRAS`) se carga desde la BD** (`datos_prueba.sql`): no hay pantalla ni ruta para asignar personal a una obra. | Pantalla de planeación con alta y baja de asignaciones, con las mismas reglas que los vehículos (obra no terminada, trabajador activo). |
 | **Bitácoras con fotos e integración con Notion: no implementadas.** La tabla `BITACORAS` existe, pero no hay pantalla ni API; `sincronizado_notion` es un campo reservado. | Pantalla de bitácoras con carga de fotos a almacenamiento de objetos (guardar solo la URL en `url_foto`) y un proceso en segundo plano que sincronice con la API de Notion y marque `sincronizado_notion`. |
 
 ---
