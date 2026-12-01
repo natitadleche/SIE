@@ -102,7 +102,7 @@ app.get('/api/personal', (req, res) => {
 
 // Entrega la lista de herramientas y dice si están disponibles, ocupadas o dañadas
 app.get('/api/herramientas', (req, res) => {
-    db.query("SELECT id_herramienta, estado FROM HERRAMIENTAS", (err, results) => {
+    db.query("SELECT id_herramienta, nombre, numero_serie, estado FROM HERRAMIENTAS", (err, results) => {
         if (err) return res.status(500).json({ success: false });
         res.json({ success: true, data: results });
     });
@@ -149,7 +149,20 @@ app.get('/api/asistencia/hoy', (req, res) => {
 // Muestra los últimos 15 días de asistencia de un trabajador
 app.get('/api/asistencia/historial', (req, res) => {
     const { id_usuario } = req.query;
-    const query = "SELECT fecha, hora_entrada, hora_salida, obra, ubicacion FROM ASISTENCIA_DIARIA WHERE id_usuario = ? ORDER BY fecha DESC LIMIT 15";
+    // La obra no se guarda en la asistencia: se busca en la asignación de ese trabajador para ese mismo día.
+    // Si ese día tuvo varias obras, se juntan sus nombres en un solo texto para no repetir el día.
+    const query = `
+        SELECT ad.fecha, ad.hora_entrada, ad.hora_salida,
+               GROUP_CONCAT(DISTINCT o.nombre ORDER BY o.nombre SEPARATOR ', ') AS obra,
+               ad.ubicacion
+        FROM ASISTENCIA_DIARIA ad
+        LEFT JOIN ASIGNACION_OBRAS ao ON ao.id_usuario = ad.id_usuario AND ao.fecha = ad.fecha
+        LEFT JOIN OBRAS o ON ao.id_obra = o.id_obra
+        WHERE ad.id_usuario = ?
+        GROUP BY ad.id_asistencia
+        ORDER BY ad.fecha DESC
+        LIMIT 15
+    `;
     
     db.query(query, [id_usuario], (err, results) => {
         if (err) return res.status(500).json({ success: false });
@@ -218,7 +231,7 @@ app.get('/api/personal/resumen', (req, res) => {
 // Muestra qué herramientas están prestadas actualmente, quién las tiene y en qué obra
 app.get('/api/prestamos/abiertos', (req, res) => {
     const query = `
-        SELECT h.descripcion AS herramienta, u.nombre AS trabajador, o.nombre AS obra, p.fecha_prestamo
+        SELECT h.nombre AS herramienta, u.nombre AS trabajador, o.nombre AS obra, p.fecha_prestamo
         FROM PRESTAMO_HERRAMIENTAS p
         JOIN HERRAMIENTAS h ON p.id_herramienta = h.id_herramienta
         JOIN USUARIOS u ON p.id_usuario = u.id_usuario
