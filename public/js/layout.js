@@ -17,7 +17,7 @@ const MENU = [
   { grupo: 'Gestión operativa', items: [
     { id: 'obras', texto: 'Obras e Instalaciones', icono: 'precision_manufacturing', href: 'obras.html' },
     { id: 'bitacoras', texto: 'Bitácoras y Evidencias', icono: 'fact_check' }, // Sin página asignada = Aparece bloqueado como "Próximamente"
-    { id: 'personal', texto: 'Personal y Cuadrillas', icono: 'group', href: 'personal.html' },
+    { id: 'personal', texto: 'Personal', icono: 'group', href: 'personal.html' },
     { id: 'clientes', texto: 'Clientes', icono: 'handshake', href: 'clientes.html' },
   ] },
   { grupo: 'Logística e inventarios', items: [
@@ -73,7 +73,9 @@ function itemMenu(item, activo, rol) {
 function plantillaSidebar(paginaActual, sesion) {
   // Agrupa los botones por categoría (Principal, Gestión operativa, etc.)
   const grupos = MENU.map((g) => {
-    const items = g.items.map((it) => itemMenu(it, it.id === paginaActual, sesion.rol));
+    // Quita los botones que este puesto no puede ver; si la categoría se queda vacía, no se dibuja su título
+    const items = g.items.map((it) => itemMenu(it, it.id === paginaActual, sesion.rol)).filter((it) => String(it) !== '');
+    if (items.length === 0) return '';
     return html`<div class="flex flex-col gap-space-xxs">
       <p class="sie-etiqueta px-space-sm pb-1 text-label-sm uppercase text-nav-texto/70">${g.grupo}</p>
       <ul class="flex flex-col gap-space-xxs">${items}</ul>

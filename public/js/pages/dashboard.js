@@ -1,14 +1,15 @@
 /*
  * Pantalla del Panel de Control para jefes y administradores (dashboard.html).
  * Muestra un resumen general de toda la empresa:
- * - Asistencia de la última semana (con datos reales).
- * - Obras, presupuestos, herramientas, materiales y préstamos pendientes (con datos de ejemplo mientras se terminan de conectar).
+ * - Totales de obras, personal, herramientas y vehículos; presupuesto por obra y asistencia de la última semana.
+ * - Materiales más usados en el mes, herramientas por estado, actividad reciente y préstamos sin devolver.
+ * Todo con datos reales de la base de datos.
  * Las gráficas se dibujan directamente en la página sin usar programas externos.
  */
 import { montarLayout } from '../layout.js';
 import * as api from '../api.js';
 import {
-  html, seguro, pintar, badge, chipDemo, estadoCarga, estadoVacio, estadoError, alReintentar,
+  html, seguro, pintar, badge, estadoCarga, estadoVacio, estadoError, alReintentar,
   claveDia, aFecha, formatoFechaCorta, formatoMXN,
 } from '../utils.js';
 
@@ -32,24 +33,6 @@ async function seccion(id, cabecera, cargar, pintarDatos) {
   const r = await cargar();
   if (!r.ok) { pintar(el, html`${cabecera}${estadoError(r.error)}`); return; }
   pintarDatos(el, r);
-}
-
-/* =====================================================================
- * AVISO DE BITÁCORAS PENDIENTES DE ENVIAR A NOTION
- * ===================================================================== */
-async function cargarBanner() {
-  const r = await api.resumenBitacorasHoy();
-  if (!r.ok) { pintar($('banner-bitacoras'), ''); return; }
-  
-  // Calcula cuántas bitácoras de hoy faltan por sincronizar; si ya están todas, oculta el aviso
-  const pendientes = r.data.registradas - r.data.sincronizadas_notion;
-  if (pendientes <= 0) { pintar($('banner-bitacoras'), ''); return; }
-  
-  pintar($('banner-bitacoras'), html`<div class="flex flex-col sm:flex-row sm:items-center gap-space-md p-space-md rounded-lg border bg-aviso-tinte border-aviso-borde text-aviso-texto" role="status">
-    <span class="w-10 h-10 shrink-0 rounded bg-white/70 inline-flex items-center justify-center"><span class="material-symbols-outlined">sync_problem</span></span>
-    <div class="flex-1"><p class="text-title-md">${pendientes} ${pendientes === 1 ? 'bitácora de hoy' : 'bitácoras de hoy'} sin sincronizar con Notion</p>
-    <p class="text-body-sm">De ${r.data.registradas} registradas hoy en BITACORAS (columna sincronizado_notion).</p></div>
-    ${chipDemo()}</div>`);
 }
 
 /* =====================================================================
@@ -96,7 +79,6 @@ async function cargarResumen() {
       desglose: chips(eh, { Disponible: 'ok', Prestada: 'info', Dañada: 'peligro' }) })}
     ${tarjetaResumen({ titulo: 'Flotilla', icono: 'local_shipping', valor: rv.data.length, unidad: 'vehículos',
       desglose: chips(ev, { 'En uso': 'info', Disponible: 'ok', 'En taller': 'proceso' }) })}
-    <p class="col-span-full -mt-space-sm flex justify-end">${chipDemo()}</p>
   `);
 }
 
@@ -104,7 +86,7 @@ async function cargarResumen() {
  * GRÁFICA DE BARRAS HORIZONTALES: PRESUPUESTO POR OBRA
  * ===================================================================== */
 function cargarPresupuesto() {
-  const cab = encabezado('Obras', 'Presupuesto por obra (MXN)', chipDemo());
+  const cab = encabezado('Obras', 'Presupuesto por obra (MXN)');
   return seccion('graf-presupuesto', cab, api.obras, (el, r) => {
     // Ordena las obras de la más cara a la más económica
     const filas = [...r.data].sort((a, b) => b.presupuesto - a.presupuesto);
@@ -181,7 +163,7 @@ function cargarAsistenciaSemanal() {
       </svg>
       <p class="mt-space-sm text-body-sm text-on-surface-variant flex items-start gap-1">
         <span class="material-symbols-outlined text-[16px]">info</span>
-        Calculado con los últimos 50 registros de Vista_Control_Asistencia_Admin (límite actual del endpoint).</p>`);
+        Calculado con las últimas 50 asistencias registradas.</p>`);
   });
 }
 
@@ -210,7 +192,7 @@ function cargarMateriales() {
 const COLORES_ESTADO = { Disponible: '#16A34A', Prestada: '#0284C7', Dañada: '#DC2626' };
 
 function cargarHerramientas() {
-  const cab = encabezado('Activos', 'Herramientas por estado', chipDemo());
+  const cab = encabezado('Activos', 'Herramientas por estado');
   return seccion('graf-herramientas', cab, api.herramientas, (el, r) => {
     const total = r.data.length;
     if (total === 0) { pintar(el, html`${cab}${estadoVacio('Sin herramientas registradas')}`); return; }
@@ -281,7 +263,7 @@ function cargarActividad() {
 const DIAS_ALERTA = 7; // Días límite antes de marcar un préstamo como retrasado
 
 function cargarPrestamos() {
-  const cab = encabezado('Herramientas', 'Préstamos sin devolver', chipDemo());
+  const cab = encabezado('Herramientas', 'Préstamos sin devolver');
   return seccion('prestamos', cab, api.prestamosAbiertos, (el, r) => {
     if (r.data.length === 0) { pintar(el, html`${cab}${estadoVacio('Sin préstamos abiertos')}`); return; }
     const hoy = aFecha(claveDia());
@@ -314,7 +296,6 @@ function iniciar() {
     materiales: cargarMateriales, 'graf-herramientas': cargarHerramientas, actividad: cargarActividad, prestamos: cargarPrestamos,
   };
   Object.entries(secciones).forEach(([id, fn]) => { alReintentar($(id), fn); fn(); });
-  cargarBanner();
 }
 
 iniciar();

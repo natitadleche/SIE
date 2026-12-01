@@ -91,12 +91,6 @@ export async function misAsignaciones(idUsuario) {
  * 3. CONSULTAS DE INFORMACIÓN, ASISTENCIA Y CATÁLOGOS
  * ===================================================================== */
 
-// Consulta cuántos reportes se hicieron hoy y cuántos ya se enviaron a Notion
-export async function resumenBitacorasHoy() {
-  const r = await solicitar('/api/bitacoras/resumen-hoy');
-  return r.ok ? { ...r, data: r.data.data || { registradas: 0, sincronizadas_notion: 0 } } : r;
-}
-
 // Revisa si el trabajador ya marcó su entrada o salida el día de hoy
 export async function miAsistenciaHoy(idUsuario) {
   const r = await solicitar(`/api/asistencia/hoy?id_usuario=${idUsuario}`);
@@ -195,9 +189,15 @@ export async function eliminarHerramienta(id) {
   return solicitar(`/api/herramientas/${encodeURIComponent(id)}`, { metodo: 'DELETE' });
 }
 
-// Trae los últimos préstamos de herramientas (abiertos primero)
-export async function prestamos() {
-  const r = await solicitar('/api/prestamos');
+// Trae los últimos préstamos de herramientas (abiertos primero); si se indica una obra, solo los de esa obra
+export async function prestamos(idObra = null) {
+  const r = await solicitar(idObra ? `/api/prestamos?id_obra=${encodeURIComponent(idObra)}` : '/api/prestamos');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
+}
+
+// Trae la cuadrilla de una obra: quién ha sido asignado, cuántos días y si está asignado hoy
+export async function cuadrillaObra(idObra) {
+  const r = await solicitar(`/api/obras/${encodeURIComponent(idObra)}/cuadrilla`);
   return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
@@ -275,9 +275,9 @@ export async function eliminarMaterial(id) {
   return solicitar(`/api/materiales/${encodeURIComponent(id)}`, { metodo: 'DELETE' });
 }
 
-// Trae los últimos usos de material registrados
-export async function usosMaterial() {
-  const r = await solicitar('/api/uso-materiales');
+// Trae los últimos usos de material registrados; si se indica una obra, solo los de esa obra
+export async function usosMaterial(idObra = null) {
+  const r = await solicitar(idObra ? `/api/uso-materiales?id_obra=${encodeURIComponent(idObra)}` : '/api/uso-materiales');
   return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 

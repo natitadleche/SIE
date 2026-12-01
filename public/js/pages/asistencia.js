@@ -9,7 +9,7 @@ import { montarLayout } from '../layout.js';
 import { esAdministrativo, ETIQUETAS_ROL } from '../session.js';
 import * as api from '../api.js';
 import {
-  html, pintar, avatar, badge, chipDemo, estadoCarga, estadoVacio, estadoError, alReintentar, mostrarAviso,
+  html, pintar, avatar, badge, estadoCarga, estadoVacio, estadoError, alReintentar, mostrarAviso,
   esHoy, aFecha, formatoFechaLarga, formatoFechaCorta, formatoHora, horasEntre,
 } from '../utils.js';
 
@@ -20,6 +20,7 @@ const capitalizar = (t) => t.charAt(0).toUpperCase() + t.slice(1); // Pone la pr
 
 const JORNADA_SEMANAL_MAX = 48; // Tope de horas semanales que se usa como referencia en la barra de progreso
 let asistenciaHoy = null;       // Guarda aquí los datos de la asistencia de hoy del usuario
+let obraDeHoy = null;           // Obra asignada hoy al usuario (se usa como ubicación al registrar la entrada)
 let monitorCargado = false;     // Recuerda si ya se cargó la lista general de los jefes para no pedirla dos veces
 
 /* =====================================================================
@@ -92,7 +93,7 @@ function pintarEstatus(r) {
   else { texto = `Jornada cerrada ${formatoHora(a.hora_entrada)}–${formatoHora(a.hora_salida)}`; color = 'bg-archivo'; }
   
   pintar($('ind-estatus'), html`<div class="flex items-center justify-between gap-space-sm">
-      <p class="text-label-sm uppercase text-on-surface-variant">Estatus hoy</p>${r.mock ? chipDemo() : ''}</div>
+      <p class="text-label-sm uppercase text-on-surface-variant">Estatus hoy</p></div>
     <p class="mt-1 text-title-md text-on-surface flex items-center gap-space-xs"><span class="w-2.5 h-2.5 rounded-full ${color}"></span>${texto}</p>`);
 
   // Solo permite presionar "Registrar salida" si ya registró entrada y aún no registra salida
@@ -111,6 +112,7 @@ function pintarObraVigente(r) {
   }
   // Filtra las asignaciones para quedarse únicamente con la del día de hoy
   const hoy = r.data.filter((f) => esHoy(f.fecha_asignacion));
+  obraDeHoy = hoy[0] || null;
   if (hoy.length === 0) {
     pintar($('ind-obra'), html`${encabezado}<p class="mt-1 text-title-md text-on-surface-variant">Sin obra asignada hoy</p>
       <p class="text-body-sm text-on-surface-variant">Consulta tu asignación con la administración.</p>`);
@@ -124,7 +126,7 @@ function pintarObraVigente(r) {
 // Muestra el lugar donde registró su entrada hoy (o el último lugar registrado en días anteriores)
 function pintarUbicacion(rHoy, rHist) {
   const titulo = html`<div class="flex items-center justify-between gap-space-sm">
-    <p class="text-title-md text-on-surface">Ubicación registrada</p>${rHoy.mock ? chipDemo() : ''}</div>`;
+    <p class="text-title-md text-on-surface">Ubicación registrada</p></div>`;
   const icono = html`<span class="w-11 h-11 shrink-0 rounded bg-secondary-fixed text-secondary inline-flex items-center justify-center"><span class="material-symbols-outlined">location_on</span></span>`;
   if (!rHoy.ok) {
     pintar($('ind-ubicacion'), html`<div class="flex gap-space-md">${icono}<div class="flex-1">${titulo}
@@ -148,7 +150,7 @@ function pintarMetricas(r) {
   const hoyD = new Date();
   const titulo = html`<div class="flex items-start justify-between gap-space-sm">
     <h2 class="text-title-lg text-on-surface flex items-center gap-space-xs"><span class="material-symbols-outlined text-secondary">speed</span>Métricas del mes</h2>
-    ${r.mock ? chipDemo() : ''}</div>`;
+    </div>`;
   if (!r.ok) { pintar($('ind-metricas'), html`${titulo}${estadoError(r.error)}`); return; }
 
   // Filtra solo los días del mes actual y suma sus horas y minutos de entrada
@@ -184,7 +186,6 @@ function pintarMetricas(r) {
 
 // Dibuja la tabla (en computadora) o lista de tarjetas (en celular) con el registro de asistencias recientes
 function pintarHistorial(rHoy, rHist) {
-  pintar($('historial-chip'), rHist.mock ? chipDemo() : '');
   if (!rHist.ok) { pintar($('ind-historial'), estadoError(rHist.error)); return; }
 
   const filas = [...rHist.data];
@@ -259,9 +260,13 @@ function configurarBotones() {
       mostrarAviso('Ya registraste tu entrada de hoy.', 'info');
       return;
     }
-    const r = await api.registrarEntrada(sesion.id_usuario, null);
-    if (r.pendiente) mostrarAviso('Funcionalidad pendiente de endpoint: la entrada aún no se guarda en la base de datos.', 'proceso');
-    else if (!r.ok) mostrarAviso(r.error, 'peligro');
+    // La ubicación es la obra asignada hoy (nombre y dirección); si no tiene obra asignada, se guarda vacía
+    const ubicacion = obraDeHoy ? [obraDeHoy.obra, obraDeHoy.direccion].filter(Boolean).join(', ').slice(0, 255) : null;
+    const r = await api.registrarEntrada(sesion.id_usuario, ubicacion);
+    if (!r.ok) { mostrarAviso(r.error, 'peligro'); return; }
+    mostrarAviso('Entrada registrada.', 'ok');
+    monitorCargado = false; // El monitor de jefes debe volver a pedir datos para incluir esta entrada
+    await cargarIndividual();
   });
   $('btn-salida').addEventListener('click', async () => {
     if ($('btn-salida').getAttribute('aria-disabled') === 'true') {
@@ -269,8 +274,10 @@ function configurarBotones() {
       return;
     }
     const r = await api.registrarSalida(sesion.id_usuario);
-    if (r.pendiente) mostrarAviso('Funcionalidad pendiente de endpoint: la salida aún no se guarda en la base de datos.', 'proceso');
-    else if (!r.ok) mostrarAviso(r.error, 'peligro');
+    if (!r.ok) { mostrarAviso(r.error, 'peligro'); return; }
+    mostrarAviso('Salida registrada.', 'ok');
+    monitorCargado = false;
+    await cargarIndividual();
   });
 }
 

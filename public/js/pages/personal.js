@@ -1,15 +1,15 @@
 /*
- * Pantalla de "Personal y Cuadrillas" (personal.html) — exclusiva para jefes y administradores.
+ * Pantalla de "Personal" (personal.html) — exclusiva para jefes y administradores.
  * - Registro de nuevos trabajadores: guarda los datos directamente en la base de datos real.
  *   (La base de datos les asigna automáticamente el puesto de "Personal" de campo).
- * - Lista de trabajadores existentes: usa datos de ejemplo por ahora mientras se conecta esa consulta.
+ * - Lista de trabajadores existentes: viene de GET /api/personal (sin contraseñas).
  */
 import { montarLayout } from '../layout.js';
 import * as api from '../api.js';
-import { html, pintar, avatar, badge, chipDemo, estadoCarga, estadoVacio, estadoError, alReintentar, mostrarAviso } from '../utils.js';
+import { html, pintar, avatar, badge, estadoCarga, estadoVacio, estadoError, alReintentar, mostrarAviso } from '../utils.js';
 
 // Carga el menú lateral y la barra superior, y verifica que el usuario tenga permiso de jefe
-const sesion = montarLayout('personal', 'Personal y Cuadrillas');
+const sesion = montarLayout('personal', 'Personal');
 const $ = (id) => document.getElementById(id); // Atajo para encontrar elementos en la pantalla por su nombre
 const registradosSesion = []; // Guarda temporalmente en memoria a los trabajadores que vayas registrando hoy
 
@@ -118,7 +118,6 @@ function pintarRegistradosSesion() {
 async function cargarLista() {
   pintar($('lista-personal'), estadoCarga());
   const r = await api.personal();
-  pintar($('lista-chip'), r.mock ? chipDemo() : '');
   if (!r.ok) { pintar($('lista-personal'), estadoError(r.error)); return; }
   if (r.data.length === 0) { pintar($('lista-personal'), estadoVacio('Sin registros', 'Aún no hay personal de campo.')); return; }
   

@@ -10,7 +10,7 @@
 import { montarLayout } from '../layout.js';
 import * as api from '../api.js';
 import {
-  html, pintar, badge, badgeEstadoObra, chipDemo, estadoCarga, estadoVacio, estadoError, alReintentar, mostrarAviso,
+  html, pintar, badge, badgeEstadoObra, estadoCarga, estadoVacio, estadoError, alReintentar, mostrarAviso,
   aFecha, claveDia, formatoFechaCorta, formatoMXN, confirmar,
 } from '../utils.js';
 
@@ -22,8 +22,11 @@ const ESTADOS = ['Cotizada', 'En Proceso', 'Terminada'];
 const BORDE_ESTADO = { 'En Proceso': 'border-t-aviso', Terminada: 'border-t-ok', Cotizada: 'border-t-info' };
 
 // editando: id de la obra que se está modificando en el formulario (null = obra nueva)
-const estado = { obras: [], clientes: [], esMock: false, vista: 'tarjetas', buscar: '', fEstado: '', fCliente: '', editando: null };
+// expediente: id de la obra abierta en el panel lateral (para ignorar respuestas de una obra que ya se cerró)
+const estado = { obras: [], clientes: [], vista: 'tarjetas', buscar: '', fEstado: '', fCliente: '', editando: null, expediente: null };
 
+// Escribe un número con la palabra en singular o plural (ej. "1 persona asignada", "3 personas asignadas")
+const plural = (n, uno, varios) => `${Number(n || 0)} ${Number(n) === 1 ? uno : varios}`;
 const codigo = (o) => `OB-${String(o.id_obra).padStart(3, '0')}`;
 const esFutura = (fecha) => aFecha(fecha) > aFecha(claveDia());
 
@@ -41,9 +44,7 @@ async function cargar() {
     return;
   }
   estado.obras = ro.data;
-  estado.esMock = Boolean(ro.mock);
   estado.clientes = rc.ok ? rc.data : [];
-  pintar($('listado-chip'), estado.esMock ? chipDemo() : '');
   llenarFiltros();
   pintarKpis();
   pintarListado();
@@ -81,11 +82,10 @@ function pintarKpis() {
   </article>`;
 
   pintar($('kpis'), html`
-    ${kpi('En proceso', 'engineering', `${proceso.length} ${proceso.length === 1 ? 'obra' : 'obras'}`, `${personal} personas asignadas`, 'text-secondary')}
+    ${kpi('En proceso', 'engineering', `${proceso.length} ${proceso.length === 1 ? 'obra' : 'obras'}`, plural(personal, 'persona asignada', 'personas asignadas'), 'text-secondary')}
     ${kpi('Presupuesto en proceso', 'payments', formatoMXN(suma(proceso)), `de ${formatoMXN(suma(estado.obras))} en total`)}
     ${kpi('Cotizadas', 'request_quote', `${cotizadas.length} ${cotizadas.length === 1 ? 'obra' : 'obras'}`, `${formatoMXN(suma(cotizadas))} por confirmar`, 'text-info-texto')}
     ${kpi('Terminadas', 'task_alt', `${terminadas.length} ${terminadas.length === 1 ? 'obra' : 'obras'}`, `${formatoMXN(suma(terminadas))} ejecutados`, 'text-ok-texto')}
-    ${estado.esMock ? html`<p class="col-span-full -mt-space-sm flex justify-end">${chipDemo()}</p>` : ''}
   `);
 }
 
@@ -118,8 +118,8 @@ function tarjeta(o) {
         <dd class="text-title-md text-on-surface">${formatoFechaCorta(o.fecha_inicio)}</dd></div>
     </dl>
     <div class="flex flex-wrap gap-x-space-lg gap-y-1 text-body-sm text-on-surface-variant">
-      <span class="inline-flex items-center gap-1"><span class="material-symbols-outlined text-[18px]">groups</span>${o.personal_asignado || 0} personas asignadas</span>
-      <span class="inline-flex items-center gap-1"><span class="material-symbols-outlined text-[18px]">inventory_2</span>${o.materiales_registrados || 0} registros de material</span>
+      <span class="inline-flex items-center gap-1"><span class="material-symbols-outlined text-[18px]">groups</span>${plural(o.personal_asignado, 'persona asignada', 'personas asignadas')}</span>
+      <span class="inline-flex items-center gap-1"><span class="material-symbols-outlined text-[18px]">inventory_2</span>${plural(o.materiales_registrados, 'registro de material', 'registros de material')}</span>
     </div>
     <div class="mt-auto flex gap-space-xs">
       <button type="button" data-expediente="${o.id_obra}" class="flex-1 h-12 md:h-10 inline-flex items-center justify-center gap-space-xs rounded bg-surface-container-low hover:bg-surface-container border border-linea text-primary-container text-label-md">
@@ -198,40 +198,79 @@ function abrirExpediente(id) {
   $('drawer-titulo').textContent = o.nombre;
   const fila = (t, v) => html`<div class="py-space-sm flex justify-between gap-space-md border-b border-linea last:border-0">
     <dt class="text-body-sm text-on-surface-variant">${t}</dt><dd class="text-body-md text-on-surface text-right">${v}</dd></div>`;
-  const pendiente = (titulo, icono, tabla) => html`<div class="rounded border border-dashed border-outline-variant p-space-md flex gap-space-sm text-body-sm text-on-surface-variant">
-    <span class="material-symbols-outlined text-[20px]">${icono}</span>
-    <div><p class="text-title-md text-on-surface">${titulo}</p><p>Disponible cuando exista el endpoint de detalle (${tabla}).</p></div></div>`;
+  // Caja de cada sección del detalle; su contenido lo llena cargarDetalle() con datos reales
+  const caja = (id, titulo, icono) => html`<div class="rounded border border-linea p-space-md flex flex-col gap-space-sm">
+    <h4 class="text-title-md text-on-surface flex items-center gap-space-xs"><span class="material-symbols-outlined text-[20px] text-secondary">${icono}</span>${titulo}</h4>
+    <div id="${id}">${estadoCarga()}</div></div>`;
 
   pintar($('drawer-cuerpo'), html`
-    <div class="flex items-center justify-between gap-space-sm">${badgeEstadoObra(o.estado)}${estado.esMock ? chipDemo() : ''}</div>
+    <div class="flex items-center justify-between gap-space-sm">${badgeEstadoObra(o.estado)}</div>
     <section><h3 class="text-label-sm uppercase text-on-surface-variant mb-space-xs">Datos generales</h3>
       <dl>${fila('Cliente', o.cliente || '—')}${fila('Dirección', o.direccion || '—')}
         ${fila('Presupuesto', o.presupuesto != null ? formatoMXN(o.presupuesto) : '—')}
         ${fila(esFutura(o.fecha_inicio) ? 'Inicio programado' : 'Fecha de inicio', formatoFechaCorta(o.fecha_inicio))}
-        ${fila('Personal asignado', `${o.personal_asignado || 0} personas`)}
+        ${fila('Personal asignado', plural(o.personal_asignado, 'persona', 'personas'))}
         ${fila('Registros de material', o.materiales_registrados || 0)}</dl>
     </section>
     <section class="flex flex-col sm:flex-row gap-space-sm" aria-label="Acciones de la obra">
-      <button type="button" data-editar="${o.id_obra}" class="flex-1 h-12 md:h-10 px-space-md inline-flex items-center justify-center gap-space-xs rounded border border-slate-300 bg-white hover:bg-slate-50 text-primary-container text-label-md">
+      <button type="button" data-editar="${o.id_obra}" class="sm:flex-1 h-12 md:h-10 px-space-md inline-flex items-center justify-center gap-space-xs rounded border border-slate-300 bg-white hover:bg-slate-50 text-primary-container text-label-md">
         <span class="material-symbols-outlined text-[20px]">edit</span>Editar</button>
-      ${o.estado !== 'Terminada' ? html`<button type="button" data-cerrar-obra="${o.id_obra}" class="flex-1 h-12 md:h-10 px-space-md inline-flex items-center justify-center gap-space-xs rounded bg-primary-container hover:bg-nav text-white text-label-md">
+      ${o.estado !== 'Terminada' ? html`<button type="button" data-cerrar-obra="${o.id_obra}" class="sm:flex-1 h-12 md:h-10 px-space-md inline-flex items-center justify-center gap-space-xs rounded bg-primary-container hover:bg-nav text-white text-label-md">
         <span class="material-symbols-outlined text-[20px]">task_alt</span>Cerrar obra</button>` : ''}
       <button type="button" data-eliminar="${o.id_obra}" class="h-12 md:h-10 px-space-md inline-flex items-center justify-center gap-space-xs rounded border border-peligro-borde text-peligro-texto hover:bg-peligro-tinte text-label-md">
         <span class="material-symbols-outlined text-[20px]">delete</span>Eliminar</button>
     </section>
     <section class="flex flex-col gap-space-sm"><h3 class="text-label-sm uppercase text-on-surface-variant">Detalle</h3>
-      ${pendiente('Cuadrilla asignada', 'groups', 'ASIGNACION_OBRAS')}
-      ${pendiente('Bitácoras y evidencias', 'photo_camera', 'BITACORAS')}
-      ${pendiente('Materiales utilizados', 'inventory_2', 'USO_MATERIALES')}
-      ${pendiente('Herramientas prestadas', 'construction', 'PRESTAMO_HERRAMIENTAS')}
+      ${caja('exp-cuadrilla', 'Cuadrilla asignada', 'groups')}
+      ${caja('exp-materiales', 'Materiales utilizados', 'inventory_2')}
+      ${caja('exp-prestamos', 'Herramientas prestadas', 'construction')}
+      <div class="rounded border border-dashed border-outline-variant p-space-md flex gap-space-sm text-body-sm text-on-surface-variant">
+        <span class="material-symbols-outlined text-[20px]">photo_camera</span>
+        <div class="flex-1"><p class="text-title-md text-on-surface flex flex-wrap items-center gap-space-xs">Bitácoras y evidencias ${badge('Próximamente', 'neutro')}</p>
+          <p>Esta función aún no está disponible.</p></div></div>
     </section>`);
+  estado.expediente = o.id_obra;
+  cargarDetalle(o.id_obra);
 
   $('drawer').classList.replace('hidden', 'flex');
   $('drawer-fondo').classList.remove('hidden');
   $('drawer').querySelector('[data-cerrar-drawer]').focus();
 }
 
+// Pide al mismo tiempo la cuadrilla, los materiales usados y los préstamos de la obra, y llena cada caja del detalle
+async function cargarDetalle(idObra) {
+  const [rc, rm, rp] = await Promise.all([api.cuadrillaObra(idObra), api.usosMaterial(idObra), api.prestamos(idObra)]);
+  if (estado.expediente !== idObra) return; // El usuario ya cerró o cambió de obra mientras se cargaba
+  const MAX = 8; // Cuántos renglones se muestran por sección; el resto se resume con un enlace
+  const vacio = (texto) => html`<p class="text-body-sm text-on-surface-variant">${texto}</p>`;
+  const resto = (lista, href, texto) => (lista.length > MAX
+    ? html`<a href="${href}" class="text-body-sm text-primary-container underline underline-offset-2">y ${lista.length - MAX} ${texto} más</a>` : '');
+  const renglon = (izq, der) => html`<li class="py-space-xs flex items-start justify-between gap-space-sm"><div class="min-w-0">${izq}</div><div class="shrink-0 text-right">${der}</div></li>`;
+
+  // Cuadrilla: quién ha sido asignado a la obra, cuántos días y si le toca hoy
+  pintar($('exp-cuadrilla'), !rc.ok ? estadoError(rc.error, { reintentar: false })
+    : rc.data.length === 0 ? vacio('Nadie ha sido asignado a esta obra.')
+      : html`<ul class="divide-y divide-linea">${rc.data.slice(0, MAX).map((p) => renglon(
+        html`<p class="text-body-md text-on-surface">${p.nombre}</p><p class="text-body-sm text-on-surface-variant">${p.dias_asignado} ${Number(p.dias_asignado) === 1 ? 'día' : 'días'} · última vez ${formatoFechaCorta(p.ultima_fecha)}</p>`,
+        Number(p.asignado_hoy) ? badge('Hoy', 'proceso', { punto: true }) : ''))}</ul>${resto(rc.data, 'personal.html', 'personas')}`);
+
+  // Materiales: cada registro de uso con su cantidad, unidad y fecha
+  pintar($('exp-materiales'), !rm.ok ? estadoError(rm.error, { reintentar: false })
+    : rm.data.length === 0 ? vacio('Sin materiales registrados en esta obra.')
+      : html`<ul class="divide-y divide-linea">${rm.data.slice(0, MAX).map((u) => renglon(
+        html`<p class="text-body-md text-on-surface">${u.material}</p><p class="text-body-sm text-on-surface-variant">${formatoFechaCorta(u.fecha)}</p>`,
+        html`<span class="text-body-md tabular">${Number(u.cantidad).toLocaleString('es-MX', { maximumFractionDigits: 2 })}</span> <span class="text-body-sm text-on-surface-variant">${u.unidad || ''}</span>`))}</ul>${resto(rm.data, 'materiales.html', 'registros')}`);
+
+  // Préstamos: herramientas prestadas para esta obra (abiertas primero)
+  pintar($('exp-prestamos'), !rp.ok ? estadoError(rp.error, { reintentar: false })
+    : rp.data.length === 0 ? vacio('No se han prestado herramientas para esta obra.')
+      : html`<ul class="divide-y divide-linea">${rp.data.slice(0, MAX).map((p) => renglon(
+        html`<p class="text-body-md text-on-surface">${p.herramienta}</p><p class="text-body-sm text-on-surface-variant">${p.trabajador || '—'} · ${formatoFechaCorta(p.fecha_prestamo)}</p>`,
+        p.fecha_devolucion ? badge('Devuelta', 'ok') : badge('Abierto', 'info', { punto: true })))}</ul>${resto(rp.data, 'herramientas.html', 'préstamos')}`);
+}
+
 function cerrarExpediente() {
+  estado.expediente = null;
   $('drawer').classList.replace('flex', 'hidden');
   $('drawer-fondo').classList.add('hidden');
   focoPrevio?.focus();

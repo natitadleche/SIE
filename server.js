@@ -334,6 +334,31 @@ app.get('/api/obras/:id', (req, res) => {
     });
 });
 
+// Entrega la cuadrilla de una obra: cada trabajador que ha sido asignado (ASIGNACION_OBRAS),
+// cuántos días lo ha estado, su primera y última fecha, y si está asignado hoy
+app.get('/api/obras/:id/cuadrilla', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id de la obra no es válido.' });
+    db.query("SELECT id_obra FROM OBRAS WHERE id_obra = ?", [id], (errObra, obra) => {
+        if (errObra) return responderErrorBD(res, errObra, 'consultar la cuadrilla');
+        if (obra.length === 0) return res.status(404).json({ success: false, message: 'La obra no existe.' });
+        const query = `
+            SELECT u.id_usuario, u.nombre, u.telefono,
+                   COUNT(*) AS dias_asignado, MIN(ao.fecha) AS primera_fecha, MAX(ao.fecha) AS ultima_fecha,
+                   CAST(MAX(ao.fecha = CURDATE()) AS UNSIGNED) AS asignado_hoy
+            FROM ASIGNACION_OBRAS ao
+            JOIN USUARIOS u ON ao.id_usuario = u.id_usuario
+            WHERE ao.id_obra = ?
+            GROUP BY u.id_usuario, u.nombre, u.telefono
+            ORDER BY asignado_hoy DESC, ultima_fecha DESC, u.nombre
+        `;
+        db.query(query, [id], (err, results) => {
+            if (err) return responderErrorBD(res, err, 'consultar la cuadrilla');
+            res.json({ success: true, data: results });
+        });
+    });
+});
+
 // Guarda una obra nueva
 app.post('/api/obras', (req, res) => {
     const v = validarDatos(req.body, REGLAS_OBRA);
@@ -468,8 +493,17 @@ app.delete('/api/herramientas/:id', (req, res) => {
 
 // --- PRÉSTAMOS Y DEVOLUCIONES DE HERRAMIENTAS (siempre dentro de una transacción) ---
 
-// Entrega los últimos 50 préstamos (abiertos primero, luego los más recientes)
+// Entrega los últimos 50 préstamos (abiertos primero, luego los más recientes).
+// Si se manda ?id_obra=N, solo los de esa obra (lo usa el expediente de obra).
 app.get('/api/prestamos', (req, res) => {
+    let filtro = '';
+    const params = [];
+    if (req.query.id_obra !== undefined) {
+        const idObra = Number(req.query.id_obra);
+        if (!Number.isInteger(idObra) || idObra < 1) return res.status(400).json({ success: false, message: 'El id de la obra no es válido.' });
+        filtro = 'WHERE p.id_obra = ?';
+        params.push(idObra);
+    }
     const query = `
         SELECT p.id_prestamo, p.id_herramienta, h.nombre AS herramienta, h.numero_serie,
                p.id_usuario, u.nombre AS trabajador, p.id_obra, o.nombre AS obra,
@@ -478,10 +512,11 @@ app.get('/api/prestamos', (req, res) => {
         JOIN HERRAMIENTAS h ON p.id_herramienta = h.id_herramienta
         LEFT JOIN USUARIOS u ON p.id_usuario = u.id_usuario
         LEFT JOIN OBRAS o ON p.id_obra = o.id_obra
+        ${filtro}
         ORDER BY (p.fecha_devolucion IS NULL) DESC, p.fecha_prestamo DESC, p.id_prestamo DESC
         LIMIT 50
     `;
-    db.query(query, (err, results) => {
+    db.query(query, params, (err, results) => {
         if (err) return responderErrorBD(res, err, 'consultar los préstamos');
         res.json({ success: true, data: results });
     });
@@ -996,7 +1031,8 @@ app.delete('/api/uso-materiales/:id', (req, res) => {
 // - tipo: 'prestamo' | 'devolucion' | 'uso_material' | 'asistencia'
 // - Las tablas solo guardan la fecha (sin hora), salvo asistencia (hora_entrada); por eso, dentro de un
 //   mismo día van primero las entradas (por hora) y después los demás eventos, del registro más nuevo al más viejo.
-// - Cada parte trae a lo más 10 filas antes de unirse, para no leer tablas completas.
+// - Cada tipo aporta a lo más 3 eventos antes de unirse: así la lista es variada (no solo asistencias)
+//   y no se leen tablas completas.
 app.get('/api/actividad-reciente', (req, res) => {
     // Quita los ceros sobrantes de una cantidad DECIMAL: 250.00 -> 250, 30.50 -> 30.5
     const cantidadLimpia = "TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM um.cantidad))";
@@ -1011,7 +1047,7 @@ app.get('/api/actividad-reciente', (req, res) => {
              LEFT JOIN USUARIOS u ON p.id_usuario = u.id_usuario
              LEFT JOIN OBRAS o ON p.id_obra = o.id_obra
              WHERE p.fecha_prestamo IS NOT NULL
-             ORDER BY p.fecha_prestamo DESC, p.id_prestamo DESC LIMIT 10)
+             ORDER BY p.fecha_prestamo DESC, p.id_prestamo DESC LIMIT 3)
             UNION ALL
             (SELECT 'devolucion',
                     CONCAT(COALESCE(u.nombre, 'Un trabajador'), ' devolvió ', h.nombre),
@@ -1020,7 +1056,7 @@ app.get('/api/actividad-reciente', (req, res) => {
              JOIN HERRAMIENTAS h ON p.id_herramienta = h.id_herramienta
              LEFT JOIN USUARIOS u ON p.id_usuario = u.id_usuario
              WHERE p.fecha_devolucion IS NOT NULL
-             ORDER BY p.fecha_devolucion DESC, p.id_prestamo DESC LIMIT 10)
+             ORDER BY p.fecha_devolucion DESC, p.id_prestamo DESC LIMIT 3)
             UNION ALL
             (SELECT 'uso_material',
                     CONCAT(${cantidadLimpia}, ' ', COALESCE(m.unidad_medida, ''), ' de ', m.nombre, ' en ', COALESCE(o.nombre, 'una obra')),
@@ -1029,7 +1065,7 @@ app.get('/api/actividad-reciente', (req, res) => {
              JOIN MATERIALES m ON um.id_material = m.id_material
              LEFT JOIN OBRAS o ON um.id_obra = o.id_obra
              WHERE um.fecha IS NOT NULL
-             ORDER BY um.fecha DESC, um.id_uso_material DESC LIMIT 10)
+             ORDER BY um.fecha DESC, um.id_uso_material DESC LIMIT 3)
             UNION ALL
             (SELECT 'asistencia',
                     CONCAT(u.nombre, ' registró entrada a las ', TIME_FORMAT(ad.hora_entrada, '%H:%i'),
@@ -1038,7 +1074,7 @@ app.get('/api/actividad-reciente', (req, res) => {
              FROM ASISTENCIA_DIARIA ad
              JOIN USUARIOS u ON ad.id_usuario = u.id_usuario
              WHERE ad.hora_entrada IS NOT NULL
-             ORDER BY ad.fecha DESC, ad.hora_entrada DESC LIMIT 10)
+             ORDER BY ad.fecha DESC, ad.hora_entrada DESC LIMIT 3)
         ) AS eventos
         -- Si un préstamo se devuelve el mismo día, la devolución (que pasó después) va primero
         ORDER BY fecha DESC, hora DESC, orden DESC, (tipo = 'devolucion') DESC

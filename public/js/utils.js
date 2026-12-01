@@ -157,11 +157,6 @@ export function badgeEstadoObra(estado) {
   return badge(estado || 'Sin estado', 'neutro');
 }
 
-// Muestra una etiqueta avisando que esa parte de la pantalla usa datos de prueba mientras se termina de conectar
-export function chipDemo() {
-  return seguro('<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-dashed border-outline text-label-sm text-on-surface-variant bg-surface-container-lowest whitespace-nowrap" title="Esta sección aún no tiene conexión real; muestra datos de prueba"><span class="material-symbols-outlined text-[14px]">science</span>Datos de ejemplo</span>');
-}
-
 /* =====================================================================
  * 4. MENSAJES DE CARGA, ERRORES Y AVISOS EMERGENTES
  * ===================================================================== */

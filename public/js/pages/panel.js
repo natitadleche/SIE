@@ -9,7 +9,7 @@ import { montarLayout } from '../layout.js';
 import { esAdministrativo, ETIQUETAS_ROL } from '../session.js';
 import * as api from '../api.js';
 import {
-  html, pintar, avatar, badge, chipDemo, estadoCarga, estadoVacio, estadoError, alReintentar,
+  html, pintar, avatar, badge, estadoCarga, estadoVacio, estadoError, alReintentar,
   esHoy, claveDia, formatoFechaLarga, formatoFechaCorta, formatoHora,
 } from '../utils.js';
 
@@ -42,7 +42,7 @@ function iniciar() {
 const CLASE_TARJETA = 'bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1';
 
 // Dibuja una tarjeta superior de resumen con un número grande, un dibujo y opcionalmente una barra de porcentaje
-function tarjetaKpi({ titulo, icono, valor, unidad = '', nota = '', barra = null, demo = false, textoLargo = false }) {
+function tarjetaKpi({ titulo, icono, valor, unidad = '', nota = '', barra = null, textoLargo = false }) {
   const tamano = textoLargo ? 'text-title-lg' : 'text-headline-xl-mobile md:text-headline-xl';
   const pct = barra === null ? null : Math.max(0, Math.min(100, Math.round(barra)));
   return html`<article class="${CLASE_TARJETA} p-space-lg flex flex-col gap-space-sm">
@@ -56,7 +56,7 @@ function tarjetaKpi({ titulo, icono, valor, unidad = '', nota = '', barra = null
       <span class="${tamano} text-primary tabular">${valor}</span>
       <span class="text-body-md text-on-surface-variant">${unidad}</span>
     </p>
-    <div class="text-body-sm text-on-surface-variant flex flex-wrap items-center gap-space-xs">${nota}${demo ? chipDemo() : ''}</div>
+    <div class="text-body-sm text-on-surface-variant flex flex-wrap items-center gap-space-xs">${nota}</div>
     ${pct === null ? '' : html`<div class="mt-auto h-1.5 rounded-full bg-surface-container overflow-hidden" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
       <div class="h-full rounded-full bg-secondary" style="width:${pct}%"></div></div>`}
   </article>`;
@@ -121,7 +121,7 @@ const ESTADOS = {
   'sin-salida': () => badge('Sin salida registrada', 'peligro'),
 };
 
-// Carga toda la información para el jefe: pide las asistencias y las bitácoras, arma las 4 tarjetas de resumen,
+// Carga toda la información para el jefe: pide las asistencias y los préstamos abiertos, arma las 4 tarjetas de resumen,
 // agrupa a los trabajadores por obra y prepara la tabla inferior
 async function cargarAdmin() {
   $('obras-kicker').textContent = 'Despliegue técnico';
@@ -130,8 +130,8 @@ async function cargarAdmin() {
   pintar($('obras'), celdaCompleta(estadoCarga('Cargando obras…')));
   pintar($('seccion-tabla'), estadoCarga('Cargando asistencia…'));
 
-  // Pide al mismo tiempo la lista de asistencias y el resumen de bitácoras de hoy
-  const [asis, bit] = await Promise.all([api.asistenciaObras(), api.resumenBitacorasHoy()]);
+  // Pide al mismo tiempo la lista de asistencias y las herramientas prestadas sin devolver
+  const [asis, prest] = await Promise.all([api.asistenciaObras(), api.prestamosAbiertos()]);
 
   if (!asis.ok) {
     $('saludo-resumen').textContent = '';
@@ -160,10 +160,10 @@ async function cargarAdmin() {
       nota: obrasHoy.size ? [...obrasHoy].join(', ') : 'Sin personal asignado a obra hoy' })}
     ${tarjetaKpi({ titulo: 'Personal en turno', icono: 'engineering', valor: enTurno, unidad: 'sin salida aún',
       nota: `${hoy.length - enTurno} con salida registrada`, barra: hoy.length ? (enTurno / hoy.length) * 100 : 0 })}
-    ${bit.ok
-      ? tarjetaKpi({ titulo: 'Bitácoras registradas hoy', icono: 'fact_check', valor: bit.data.registradas, unidad: 'reportes',
-        nota: `${bit.data.sincronizadas_notion} sincronizadas con Notion`, demo: true })
-      : celdaCompleta(estadoError(bit.error, { reintentar: false }))}
+    ${prest.ok
+      ? tarjetaKpi({ titulo: 'Herramientas prestadas', icono: 'construction', valor: prest.data.length, unidad: 'sin devolver',
+        nota: prest.data.length ? [...new Set(prest.data.map((p) => p.trabajador))].join(', ') : 'Todas las herramientas están devueltas' })
+      : celdaCompleta(estadoError(prest.error, { reintentar: false }))}
   `);
 
   // Agrupa a los trabajadores por la obra donde están trabajando hoy para dibujar una tarjeta por cada obra
