@@ -92,12 +92,13 @@ async function enviar(e) {
     return;
   }
   
-  // Si se guardó bien: muestra aviso verde, limpia el formulario y agrega al trabajador en la tarjeta de "Registrados en esta sesión"
+  // Si se guardó bien: limpia el formulario, muestra aviso verde y agrega al trabajador en la tarjeta de "Registrados en esta sesión".
+  // Primero se limpia, porque al limpiar el formulario también se borra el recuadro de resultado (evento 'reset').
+  $('form-alta').reset();
   resultado('ok', `${datos.nombre} quedó registrado con rol Personal. Ya puede iniciar sesión con su teléfono.`);
   mostrarAviso('Trabajador registrado correctamente.', 'ok');
   registradosSesion.unshift({ nombre: datos.nombre, telefono: datos.telefono, sabe_manejar: datos.sabe_manejar });
   pintarRegistradosSesion();
-  $('form-alta').reset();
   $('alta-nombre').focus();
 }
 
