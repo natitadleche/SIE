@@ -11,6 +11,7 @@
 --   Roberto Gómez López     tel. 4430000002   contraseña: roberto123
 --   Mauricio López Torres   tel. 4430000003   contraseña: mauricio123
 --   Alberto Pérez Castro    tel. 4430000004   contraseña: alberto123
+--   Javier Ramírez Ortiz    tel. 4430000005   contraseña: javier123   (DADO DE BAJA)
 --
 -- Escenario:
 --   - Obra 1 (En Proceso): Carlos y Roberto.  Obra 2 (En Proceso): Mauricio y Alberto.
@@ -18,6 +19,8 @@
 --   - HOY: Carlos, Roberto y Mauricio registraron entrada y aún no salida;
 --     Alberto no se ha presentado. Hace 2 días Roberto faltó.
 --   - Carlos maneja la camioneta 1 todos los días y tiene un multímetro prestado.
+--   - Javier trabajó en la obra 1 hace 7 y 6 días (usó el megóhmetro y lo devolvió)
+--     y fue dado de baja hace 5 días: no puede iniciar sesión, pero su historial se ve.
 --
 -- Para deshacer todo: volver a ejecutar creacion.sql sobre una BD limpia
 -- (DROP DATABASE ControlObrasSIE;) — este script no está pensado para revertirse por partes.
@@ -56,6 +59,10 @@ SET @w2 = (SELECT id_usuario FROM USUARIOS WHERE telefono = '4430000002');
 SET @w3 = (SELECT id_usuario FROM USUARIOS WHERE telefono = '4430000003');
 SET @w4 = (SELECT id_usuario FROM USUARIOS WHERE telefono = '4430000004');
 
+-- Trabajador que se dará de baja al final (sección 8). Se registra igual que los demás.
+CALL RegistrarTrabajador('Javier Ramírez Ortiz',  '4430000005', 'María Ortiz (madre) 4431000005',   FALSE, 'javier123');
+SET @w5 = (SELECT id_usuario FROM USUARIOS WHERE telefono = '4430000005');
+
 -- Materiales
 INSERT INTO MATERIALES (nombre, descripcion, unidad_medida)
 VALUES ('Cable THW calibre 10 AWG (cobre)', 'Conductor de cobre con aislamiento THW-LS 90 °C, 600 V', 'm');
@@ -73,6 +80,7 @@ SET @m3 = LAST_INSERT_ID();
 INSERT INTO HERRAMIENTAS (nombre, numero_serie, estado) VALUES ('Multímetro Fluke 87V', 'FLK87V-0001', 'Prestada');
 SET @h1 = LAST_INSERT_ID();
 INSERT INTO HERRAMIENTAS (nombre, numero_serie, estado) VALUES ('Megóhmetro Megger MIT420', 'MGR420-0002', 'Disponible');
+SET @h2 = LAST_INSERT_ID();
 INSERT INTO HERRAMIENTAS (nombre, numero_serie, estado) VALUES ('Rotomartillo Bosch SDS Plus', 'BSHSDS-0003', 'Disponible');
 INSERT INTO HERRAMIENTAS (nombre, numero_serie, estado) VALUES ('Ponchadora hidráulica 12 ton', 'PCH12T-0004', 'Dañada');
 
@@ -175,6 +183,24 @@ INSERT INTO USO_MATERIALES (id_obra, id_material, cantidad, fecha) VALUES
 (@o1, @m3,  12.00, DATE_SUB(CURDATE(), INTERVAL 1 DAY)),
 (@o2, @m2,  30.00, DATE_SUB(CURDATE(), INTERVAL 2 DAY)),
 (@o3, @m1, 400.00, DATE_SUB(CURDATE(), INTERVAL 60 DAY));
+
+-- --------------------------------------------------------
+-- 8. TRABAJADOR DADO DE BAJA (baja lógica: su registro y su historial se quedan)
+--    Javier trabajó en la obra 1 hace 7 y 6 días, usó el megóhmetro y lo devolvió.
+--    Hace 5 días se le dio de baja: no tiene préstamos abiertos ni asignaciones futuras.
+-- --------------------------------------------------------
+INSERT INTO ASISTENCIA_DIARIA (id_usuario, fecha, hora_entrada, hora_salida, ubicacion) VALUES
+(@w5, DATE_SUB(CURDATE(), INTERVAL 7 DAY), '07:50:00', '17:00:00', 'Plaza Galerías, Morelia'),
+(@w5, DATE_SUB(CURDATE(), INTERVAL 6 DAY), '07:45:00', '16:55:00', 'Plaza Galerías, Morelia');
+
+INSERT INTO ASIGNACION_OBRAS (id_usuario, id_obra, fecha) VALUES
+(@w5, @o1, DATE_SUB(CURDATE(), INTERVAL 7 DAY)),
+(@w5, @o1, DATE_SUB(CURDATE(), INTERVAL 6 DAY));
+
+INSERT INTO PRESTAMO_HERRAMIENTAS (id_herramienta, id_obra, id_usuario, fecha_prestamo, fecha_devolucion)
+VALUES (@h2, @o1, @w5, DATE_SUB(CURDATE(), INTERVAL 7 DAY), DATE_SUB(CURDATE(), INTERVAL 6 DAY));
+
+UPDATE USUARIOS SET activo = FALSE, fecha_baja = DATE_SUB(CURDATE(), INTERVAL 5 DAY) WHERE id_usuario = @w5;
 
 COMMIT;
 

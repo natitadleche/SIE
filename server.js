@@ -155,15 +155,32 @@ function transaccion(res, accion, pasos, alTerminar) {
 
 // --- ENTRADA Y REGISTRO DE USUARIOS ---
 
+// Mensaje para quien fue dado de baja (baja lógica: USUARIOS.activo = FALSE)
+const MENSAJE_CUENTA_BAJA = 'Tu cuenta está dada de baja. Contacta a la administración.';
+
+// Paso previo para las rutas de asistencia: revisa que el usuario (req.body.id_usuario) exista
+// y que no esté dado de baja. Si todo está bien, deja pasar a la ruta con next().
+function soloUsuarioActivo(req, res, next) {
+    db.query("SELECT activo FROM USUARIOS WHERE id_usuario = ?", [(req.body || {}).id_usuario], (err, filas) => {
+        if (err) return responderErrorBD(res, err, 'revisar al usuario');
+        if (filas.length === 0) return res.status(400).json({ success: false, message: 'El usuario no existe.' });
+        if (!filas[0].activo) return res.status(403).json({ success: false, message: MENSAJE_CUENTA_BAJA });
+        next();
+    });
+}
+
 // Revisa si el teléfono y contraseña coinciden para dejar entrar al usuario
 app.post('/api/login', (req, res) => {
     const { telefono, password } = req.body;
-    const query = "SELECT id_usuario, nombre, rol FROM USUARIOS WHERE telefono = ? AND password = ?";
+    const query = "SELECT id_usuario, nombre, rol, activo FROM USUARIOS WHERE telefono = ? AND password = ?";
     
     db.query(query, [telefono, password], (err, results) => {
         if (err) return res.status(500).json({ success: false, message: "Error interno" });
-        if (results.length > 0) res.json({ success: true, user: results[0] });
-        else res.status(401).json({ success: false, message: "Datos incorrectos" });
+        if (results.length === 0) return res.status(401).json({ success: false, message: "Datos incorrectos" });
+        // Baja lógica: los datos son correctos, pero la cuenta ya no puede entrar
+        const { activo, ...usuario } = results[0];
+        if (!activo) return res.status(403).json({ success: false, message: MENSAJE_CUENTA_BAJA });
+        res.json({ success: true, user: usuario });
     });
 });
 
@@ -419,10 +436,28 @@ app.delete('/api/obras/:id', (req, res) => {
     });
 });
 
-// Entrega la lista de todos los empleados registrados (sin mostrar sus contraseñas)
+// Consulta base de usuarios (nunca incluye la contraseña)
+const SELECT_PERSONAL = `
+    SELECT id_usuario, nombre, telefono, contacto_emergencia, sabe_manejar, rol, activo, fecha_baja
+    FROM USUARIOS
+`;
+
+// Filtro por estado de la lista de personal. Por omisión solo activos: así los selects de préstamos
+// y asignaciones nunca ofrecen a alguien dado de baja.
+const FILTRO_ESTADO_PERSONAL = {
+    activos: 'WHERE activo = TRUE',
+    bajas: 'WHERE activo = FALSE',
+    todos: '',
+};
+
+// Entrega la lista de empleados (?estado=activos|bajas|todos; por omisión, activos)
 app.get('/api/personal', (req, res) => {
-    db.query("SELECT id_usuario, nombre, telefono, sabe_manejar, rol FROM USUARIOS", (err, results) => {
-        if (err) return res.status(500).json({ success: false });
+    const estado = req.query.estado === undefined ? 'activos' : req.query.estado;
+    if (!Object.prototype.hasOwnProperty.call(FILTRO_ESTADO_PERSONAL, estado)) {
+        return res.status(400).json({ success: false, message: 'El filtro "estado" debe ser activos, bajas o todos.' });
+    }
+    db.query(`${SELECT_PERSONAL} ${FILTRO_ESTADO_PERSONAL[estado]} ORDER BY id_usuario`, (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar el personal');
         res.json({ success: true, data: results });
     });
 });
@@ -564,8 +599,10 @@ app.post('/api/prestamos', (req, res) => {
         if (obra.length === 0) throw new ErrorNegocio(400, 'La obra seleccionada no existe.');
         if (obra[0].estado === 'Terminada') throw new ErrorNegocio(400, 'No se puede prestar para una obra terminada.');
 
-        const usuario = await q("SELECT id_usuario FROM USUARIOS WHERE id_usuario = ?", [id_usuario]);
+        // LOCK IN SHARE MODE: si al mismo tiempo lo están dando de baja, espera a que termine y ve el dato real
+        const usuario = await q("SELECT id_usuario, activo FROM USUARIOS WHERE id_usuario = ? LOCK IN SHARE MODE", [id_usuario]);
         if (usuario.length === 0) throw new ErrorNegocio(400, 'El trabajador seleccionado no existe.');
+        if (!usuario[0].activo) throw new ErrorNegocio(400, 'El trabajador seleccionado está dado de baja.');
 
         const r = await q(`INSERT INTO PRESTAMO_HERRAMIENTAS (id_herramienta, id_obra, id_usuario, fecha_prestamo, fecha_devolucion)
                            VALUES (?, ?, ?, CURDATE(), NULL)`, [id_herramienta, id_obra, id_usuario]);
@@ -721,8 +758,10 @@ app.post('/api/asignaciones-vehiculo', (req, res) => {
         if (veh.length === 0) throw new ErrorNegocio(400, 'El vehículo seleccionado no existe.');
         if (veh[0].estado === 'En taller') throw new ErrorNegocio(409, `El vehículo ${veh[0].placas} está en taller y no se puede asignar.`);
 
-        const usr = await q("SELECT nombre, sabe_manejar FROM USUARIOS WHERE id_usuario = ?", [id_usuario]);
+        // LOCK IN SHARE MODE: si al mismo tiempo lo están dando de baja, espera a que termine y ve el dato real
+        const usr = await q("SELECT nombre, sabe_manejar, activo FROM USUARIOS WHERE id_usuario = ? LOCK IN SHARE MODE", [id_usuario]);
         if (usr.length === 0) throw new ErrorNegocio(400, 'El trabajador seleccionado no existe.');
+        if (!usr[0].activo) throw new ErrorNegocio(400, `${usr[0].nombre} está dado de baja y no puede recibir asignaciones.`);
         if (!usr[0].sabe_manejar) throw new ErrorNegocio(400, `${usr[0].nombre} no está registrado como conductor (no sabe manejar).`);
 
         const obra = await q("SELECT estado FROM OBRAS WHERE id_obra = ?", [id_obra]);
@@ -796,7 +835,7 @@ app.get('/api/asistencia/historial', (req, res) => {
 });
 
 // Guarda la hora de entrada y ubicación de un trabajador (evita que registre entrada dos veces el mismo día)
-app.post('/api/asistencia/entrada', (req, res) => {
+app.post('/api/asistencia/entrada', soloUsuarioActivo, (req, res) => {
     const { id_usuario, ubicacion } = req.body;
     
     // Revisa si el trabajador ya checó entrada hoy
@@ -819,7 +858,7 @@ app.post('/api/asistencia/entrada', (req, res) => {
 });
 
 // Guarda la hora de salida de un trabajador (solo si antes registró su entrada)
-app.post('/api/asistencia/salida', (req, res) => {
+app.post('/api/asistencia/salida', soloUsuarioActivo, (req, res) => {
     const { id_usuario } = req.body;
     
     // Busca la asistencia de hoy que aún no tenga hora de salida y le anota la hora actual
@@ -839,7 +878,7 @@ app.post('/api/asistencia/salida', (req, res) => {
 
 // --- RESÚMENES PARA EL PANEL PRINCIPAL ---
 
-// Cuenta cuántos trabajadores hay en total y cuántos de ellos saben manejar
+// Cuenta cuántos trabajadores ACTIVOS hay en total y cuántos de ellos saben manejar (los dados de baja no cuentan)
 app.get('/api/personal/resumen', (req, res) => {
     const query = `
         SELECT 
@@ -849,6 +888,7 @@ app.get('/api/personal/resumen', (req, res) => {
             CAST(SUM(CASE WHEN rol = 'Admin' THEN 1 ELSE 0 END) AS UNSIGNED) as admins,
             CAST(SUM(CASE WHEN rol = 'Personal' THEN 1 ELSE 0 END) AS UNSIGNED) as personal
         FROM USUARIOS
+        WHERE activo = TRUE
     `;
     db.query(query, (err, results) => {
         if (err) return res.status(500).json({ success: false });
@@ -860,6 +900,120 @@ app.get('/api/personal/resumen', (req, res) => {
             por_rol: { JefeAdmin: Number(r.jefes || 0), Admin: Number(r.admins || 0), Personal: Number(r.personal || 0) },
         } });
     });
+});
+
+// --- EDICIÓN, CONTRASEÑA, BAJA Y REACTIVACIÓN DE TRABAJADORES ---
+// Van DESPUÉS de /api/personal/resumen para que "resumen" no se confunda con un id.
+// Solo se pueden modificar cuentas con rol 'Personal'; las de JefeAdmin y Admin responden 403.
+// No existe ningún DELETE de usuarios: la baja es lógica (activo = FALSE) y conserva todo su historial.
+
+// Reglas para editar a un trabajador: las mismas del alta, sin contraseña (tiene su propia ruta) y sin rol (no se edita)
+const REGLAS_EDICION_TRABAJADOR = {
+    nombre:       REGLAS_TRABAJADOR.nombre,
+    telefono:     REGLAS_TRABAJADOR.telefono,
+    contacto:     REGLAS_TRABAJADOR.contacto,
+    sabe_manejar: REGLAS_TRABAJADOR.sabe_manejar,
+};
+
+// Dentro de una transacción: lee al usuario y lo "aparta" (FOR UPDATE) para que nadie lo cambie a la vez.
+// Lanza 404 si no existe y 403 si no es una cuenta de rol 'Personal'.
+async function leerTrabajadorEditable(q, id) {
+    const filas = await q("SELECT id_usuario, nombre, rol, activo FROM USUARIOS WHERE id_usuario = ? FOR UPDATE", [id]);
+    if (filas.length === 0) throw new ErrorNegocio(404, 'El trabajador no existe.');
+    if (filas[0].rol !== 'Personal') throw new ErrorNegocio(403, 'Las cuentas de jefatura y administración no se pueden modificar desde aquí.');
+    return filas[0];
+}
+
+// Entrega los datos de un solo usuario (sin contraseña)
+app.get('/api/personal/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del trabajador no es válido.' });
+    db.query(`${SELECT_PERSONAL} WHERE id_usuario = ?`, [id], (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar al trabajador');
+        if (results.length === 0) return res.status(404).json({ success: false, message: 'El trabajador no existe.' });
+        res.json({ success: true, data: results[0] });
+    });
+});
+
+// Cambia nombre, teléfono, contacto de emergencia y si sabe manejar (el rol no se edita)
+app.put('/api/personal/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del trabajador no es válido.' });
+    const v = validarDatos(req.body, REGLAS_EDICION_TRABAJADOR);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { nombre, telefono, contacto, sabe_manejar } = v.datos;
+    if (!/^\d{10}$/.test(telefono)) return res.status(400).json({ success: false, message: 'El teléfono debe tener 10 dígitos.' });
+
+    transaccion(res, 'actualizar al trabajador', async (q) => {
+        await leerTrabajadorEditable(q, id);
+        try {
+            await q("UPDATE USUARIOS SET nombre = ?, telefono = ?, contacto_emergencia = ?, sabe_manejar = ? WHERE id_usuario = ?",
+                [nombre, telefono, contacto, sabe_manejar || 0, id]);
+        } catch (err) {
+            // USUARIOS.telefono es UNIQUE: otro usuario ya usa ese teléfono para iniciar sesión
+            if (err.code === 'ER_DUP_ENTRY') throw new ErrorNegocio(409, 'Ese teléfono ya está registrado.');
+            throw err;
+        }
+    }, () => res.json({ success: true, message: 'Trabajador actualizado.' }));
+});
+
+// El jefe le pone una contraseña nueva al trabajador (mínimo 6 caracteres, sin recortar espacios, igual que en el alta)
+app.put('/api/personal/:id/password', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del trabajador no es válido.' });
+    const v = validarDatos(req.body, { password: REGLAS_TRABAJADOR.password });
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+
+    transaccion(res, 'restablecer la contraseña', async (q) => {
+        await leerTrabajadorEditable(q, id);
+        await q("UPDATE USUARIOS SET password = ? WHERE id_usuario = ?", [v.datos.password, id]);
+    }, () => res.json({ success: true, message: 'Contraseña restablecida.' }));
+});
+
+// Da de baja a un trabajador (baja lógica, todo en una transacción):
+// - si tiene herramientas sin devolver, no se da de baja (409);
+// - se quitan sus asignaciones de obra y de vehículo POSTERIORES a hoy (las de hoy y las pasadas son historial);
+// - se marca activo = FALSE con la fecha de hoy.
+app.put('/api/personal/:id/baja', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del trabajador no es válido.' });
+
+    transaccion(res, 'dar de baja al trabajador', async (q) => {
+        const t = await leerTrabajadorEditable(q, id);
+        if (!t.activo) throw new ErrorNegocio(409, `${t.nombre} ya estaba dado de baja.`);
+
+        const pendientes = await q(`SELECT h.nombre FROM PRESTAMO_HERRAMIENTAS p
+                                    JOIN HERRAMIENTAS h ON p.id_herramienta = h.id_herramienta
+                                    WHERE p.id_usuario = ? AND p.fecha_devolucion IS NULL
+                                    ORDER BY h.nombre`, [id]);
+        if (pendientes.length > 0) {
+            throw new ErrorNegocio(409, `Tiene herramientas sin devolver: ${pendientes.map((h) => h.nombre).join(', ')}.`);
+        }
+
+        const obras = await q("DELETE FROM ASIGNACION_OBRAS WHERE id_usuario = ? AND fecha > CURDATE()", [id]);
+        const vehiculos = await q("DELETE FROM ASIGNACION_VEHICULOS WHERE id_usuario = ? AND fecha > CURDATE()", [id]);
+        await q("UPDATE USUARIOS SET activo = FALSE, fecha_baja = CURDATE() WHERE id_usuario = ?", [id]);
+        return { nombre: t.nombre, obras: obras.affectedRows, vehiculos: vehiculos.affectedRows };
+    }, (r) => {
+        const total = r.obras + r.vehiculos;
+        const detalle = total === 0 ? 'No tenía asignaciones futuras.'
+            : `Se ${total === 1 ? 'quitó 1 asignación futura' : `quitaron ${total} asignaciones futuras`} (${r.obras} de obra, ${r.vehiculos} de vehículo).`;
+        res.json({ success: true, message: `${r.nombre} quedó dado de baja. ${detalle}`,
+            data: { asignaciones_obra_quitadas: r.obras, asignaciones_vehiculo_quitadas: r.vehiculos, total_quitadas: total } });
+    });
+});
+
+// Reactiva a un trabajador dado de baja: vuelve a poder iniciar sesión y a recibir préstamos y asignaciones
+app.put('/api/personal/:id/reactivar', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del trabajador no es válido.' });
+
+    transaccion(res, 'reactivar al trabajador', async (q) => {
+        const t = await leerTrabajadorEditable(q, id);
+        if (t.activo) throw new ErrorNegocio(409, `${t.nombre} ya está activo.`);
+        await q("UPDATE USUARIOS SET activo = TRUE, fecha_baja = NULL WHERE id_usuario = ?", [id]);
+        return t.nombre;
+    }, (nombre) => res.json({ success: true, message: `${nombre} fue reactivado.` }));
 });
 
 // Muestra qué herramientas están prestadas actualmente, quién las tiene y en qué obra

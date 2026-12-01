@@ -24,7 +24,13 @@ CREATE TABLE USUARIOS (
     contacto_emergencia VARCHAR(150),
     sabe_manejar BOOLEAN DEFAULT FALSE,
     password VARCHAR(255) NOT NULL,
-    rol VARCHAR(50) NOT NULL 
+    rol VARCHAR(50) NOT NULL,
+    -- Baja lógica: al dar de baja a un trabajador NO se borra su registro (su asistencia, préstamos
+    -- y asignaciones pasadas siguen apuntando a él). Solo se marca activo = FALSE y se guarda la fecha.
+    -- Un usuario inactivo no puede iniciar sesión ni recibir préstamos o asignaciones nuevas.
+    -- Al reactivarlo vuelve a activo = TRUE y fecha_baja = NULL.
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
+    fecha_baja DATE NULL
 );
 
 -- Dependencias: NINGUNA (Es independiente)
