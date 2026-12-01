@@ -15,6 +15,10 @@ const pool = mysql.createPool({
     
     // Nombre exacto de la base de datos del proyecto
     database: 'ControlObrasSIE',
+
+    // Entrega las fechas tal como están guardadas ("2026-11-30") en lugar de convertirlas a hora UTC,
+    // así el día nunca se recorre por la diferencia de horario
+    dateStrings: true,
     
     // Si todas las líneas están ocupadas, hace que los nuevos usuarios esperen su turno en lugar de marcar error
     waitForConnections: true,

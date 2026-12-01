@@ -13,6 +13,97 @@ const app = express(); // Enciende la base del servidor
 app.use(express.json()); // Permite entender los datos que envían los formularios de la página
 app.use(express.static(path.join(__dirname, 'public'))); // Muestra al usuario las pantallas de la carpeta 'public'
 
+// Regresa la fecha de hoy según el reloj de esta computadora (ejemplo: "2026-11-30").
+// No se usa toISOString() porque esa da la fecha en hora UTC y en México ya sería "mañana" desde las 6 p. m.
+function fechaLocalHoy() {
+    const d = new Date();
+    const dos = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`;
+}
+
+// ===================================================================
+// AYUDANTES PARA REVISAR DATOS Y RESPONDER ERRORES
+// ===================================================================
+
+// Revisa los datos de un formulario contra una lista de reglas (obligatorio, tipo, largo máximo, etc.).
+// Si algo está mal regresa { error: "mensaje claro" }; si todo está bien regresa { datos } ya limpios.
+// Tipos: 'texto', 'entero' (id mayor a 0), 'decimal', 'fecha' (AAAA-MM-DD) y 'opcion' (de una lista fija).
+function validarDatos(entrada, reglas) {
+    const datos = {};
+    for (const [campo, r] of Object.entries(reglas)) {
+        let valor = (entrada || {})[campo];
+        if (typeof valor === 'string') valor = valor.trim();
+
+        // Campo vacío: error si es obligatorio; si no, se guarda como NULL
+        if (valor === undefined || valor === null || valor === '') {
+            if (r.requerido) return { error: `El campo "${r.etiqueta}" es obligatorio.` };
+            datos[campo] = null;
+            continue;
+        }
+
+        if (r.tipo === 'texto') {
+            if (typeof valor !== 'string') return { error: `El campo "${r.etiqueta}" debe ser texto.` };
+            if (r.max && valor.length > r.max) return { error: `El campo "${r.etiqueta}" admite máximo ${r.max} caracteres.` };
+        } else if (r.tipo === 'entero') {
+            valor = Number(valor);
+            if (!Number.isInteger(valor) || valor < 1) return { error: `El campo "${r.etiqueta}" no es válido.` };
+        } else if (r.tipo === 'decimal') {
+            valor = Number(valor);
+            if (!Number.isFinite(valor)) return { error: `El campo "${r.etiqueta}" debe ser un número.` };
+            if (r.mayorQueCero && valor <= 0) return { error: `El campo "${r.etiqueta}" debe ser mayor que 0.` };
+            if (valor < 0) return { error: `El campo "${r.etiqueta}" no puede ser negativo.` };
+            // DECIMAL(10,2) admite hasta 99,999,999.99
+            if (valor > 99999999.99) return { error: `El campo "${r.etiqueta}" es demasiado grande (máximo 99,999,999.99).` };
+            valor = Math.round(valor * 100) / 100;
+        } else if (r.tipo === 'fecha') {
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(valor));
+            const d = m && new Date(+m[1], +m[2] - 1, +m[3]);
+            // Revisa que la fecha exista de verdad (por ejemplo, rechaza 2026-02-30)
+            if (!d || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3]) {
+                return { error: `El campo "${r.etiqueta}" debe ser una fecha válida (AAAA-MM-DD).` };
+            }
+        } else if (r.tipo === 'opcion') {
+            if (!r.opciones.includes(valor)) return { error: `El campo "${r.etiqueta}" debe ser uno de: ${r.opciones.join(', ')}.` };
+        }
+        datos[campo] = valor;
+    }
+    return { datos };
+}
+
+// Lee el número de registro que viene en la dirección (ejemplo: /api/obras/7 -> 7). Si no es un número válido regresa null.
+function leerId(req) {
+    const id = Number(req.params.id);
+    return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+// Frases para explicar en qué tabla tiene historial un registro que no se puede borrar
+const HISTORIAL_POR_TABLA = {
+    obras: 'tiene obras registradas',
+    asignacion_obras: 'tiene asignaciones de personal registradas',
+    prestamo_herramientas: 'tiene préstamos registrados',
+    uso_materiales: 'tiene usos de material registrados',
+    asignacion_vehiculos: 'tiene asignaciones de vehículo registradas',
+    bitacoras: 'tiene bitácoras registradas',
+};
+
+// Responde los errores de la base de datos con el código correcto:
+// - 409 si se quiere borrar algo que tiene historial (no se borra en cascada)
+// - 400 si se manda un id relacionado que no existe (por ejemplo, un cliente borrado)
+// - 500 para cualquier otro problema
+function responderErrorBD(res, err, accion) {
+    if (err.code === 'ER_ROW_IS_REFERENCED_2') {
+        // El mensaje de MySQL dice qué tabla tiene el historial: "(`basededatos`.`tabla`, CONSTRAINT ..."
+        const tabla = (/\.`(\w+)`, CONSTRAINT/.exec(err.sqlMessage || '') || [])[1] || '';
+        const motivo = HISTORIAL_POR_TABLA[tabla.toLowerCase()] || 'tiene historial relacionado';
+        return res.status(409).json({ success: false, message: `No se puede eliminar: ${motivo}.` });
+    }
+    if (err.code === 'ER_NO_REFERENCED_ROW_2') {
+        return res.status(400).json({ success: false, message: 'Uno de los registros seleccionados ya no existe. Actualiza la página e intenta de nuevo.' });
+    }
+    console.error(`Error al ${accion}:`, err.code, err.sqlMessage);
+    return res.status(500).json({ success: false, message: `Error al ${accion}.` });
+}
+
 // ===================================================================
 // ACCIONES QUE PUEDE HACER EL SISTEMA
 // ===================================================================
@@ -141,7 +232,7 @@ app.get('/api/asistencia/hoy', (req, res) => {
         if (err) return res.status(500).json({ success: false });
         res.json({ 
             success: true, 
-            data: results[0] || { fecha: new Date().toISOString().split('T')[0], hora_entrada: null, hora_salida: null, ubicacion: null } 
+            data: results[0] || { fecha: fechaLocalHoy(), hora_entrada: null, hora_salida: null, ubicacion: null }
         });
     });
 });
@@ -219,7 +310,7 @@ app.get('/api/personal/resumen', (req, res) => {
     const query = `
         SELECT 
             COUNT(*) as total,
-            SUM(CASE WHEN sabe_manejar = 1 THEN 1 ELSE 0 END) as saben_manejar
+            CAST(SUM(CASE WHEN sabe_manejar = 1 THEN 1 ELSE 0 END) AS UNSIGNED) as saben_manejar
         FROM USUARIOS
     `;
     db.query(query, (err, results) => {

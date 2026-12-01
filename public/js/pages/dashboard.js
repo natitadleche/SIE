@@ -93,7 +93,7 @@ async function cargarResumen() {
         badge(`${rp.data.por_rol.JefeAdmin + rp.data.por_rol.Admin} administración`, 'neutro'),
         badge(`${rp.data.saben_manejar} saben manejar`, 'info')] })}
     ${tarjetaResumen({ titulo: 'Herramientas', icono: 'construction', valor: rh.data.length, unidad: 'en inventario',
-      desglose: chips(eh, { Disponible: 'ok', Prestada: 'info', 'En mantenimiento': 'proceso' }) })}
+      desglose: chips(eh, { Disponible: 'ok', Prestada: 'info', Dañada: 'peligro' }) })}
     ${tarjetaResumen({ titulo: 'Flotilla', icono: 'local_shipping', valor: rv.data.length, unidad: 'vehículos',
       desglose: chips(ev, { 'En uso': 'info', Disponible: 'ok', 'En taller': 'proceso' }) })}
     <p class="col-span-full -mt-space-sm flex justify-end">${chipDemo()}</p>
@@ -207,7 +207,7 @@ function cargarMateriales() {
 /* =====================================================================
  * GRÁFICA DE DONA: HERRAMIENTAS POR ESTADO
  * ===================================================================== */
-const COLORES_ESTADO = { Disponible: '#16A34A', Prestada: '#0284C7', 'En mantenimiento': '#CA8A04' };
+const COLORES_ESTADO = { Disponible: '#16A34A', Prestada: '#0284C7', Dañada: '#DC2626' };
 
 function cargarHerramientas() {
   const cab = encabezado('Activos', 'Herramientas por estado', chipDemo());
