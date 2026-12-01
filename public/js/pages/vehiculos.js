@@ -61,22 +61,42 @@ async function cargarCatalogos() {
 /* =====================================================================
  * 2. ASIGNACIONES DEL DÍA
  * ===================================================================== */
+// Agrupa las asignaciones del día por vehículo: un mismo vehículo puede ir a varias obras el mismo día
+// (ej. obra A en la mañana y B en la tarde) y debe verse como UNA tarjeta con varios renglones.
+function asignacionesPorVehiculo() {
+  const grupos = new Map();
+  estado.asignaciones.forEach((a) => {
+    if (!grupos.has(a.id_vehiculo)) grupos.set(a.id_vehiculo, { placas: a.placas, modelo: a.modelo, viajes: [] });
+    grupos.get(a.id_vehiculo).viajes.push(a);
+  });
+  return [...grupos.values()];
+}
+
 function pintarAsignaciones() {
-  const lista = estado.asignaciones;
-  if (lista.length === 0) {
+  const grupos = asignacionesPorVehiculo();
+  if (grupos.length === 0) {
     pintar($('asignaciones'), cajaVacia('Sin vehículos asignados este día', 'Usa "Asignar vehículo" para registrar quién maneja cada unidad.'));
     return;
   }
-  pintar($('asignaciones'), html`<ul class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-sm md:gap-gutter">${lista.map((a) => html`
-    <li class="bg-surface-container-lowest border border-linea border-l-4 border-l-electrico rounded-lg shadow-elev-1 p-space-md flex items-start gap-space-md">
-      <span class="w-11 h-11 shrink-0 rounded bg-surface-container text-primary-container inline-flex items-center justify-center"><span class="material-symbols-outlined">local_shipping</span></span>
-      <div class="flex-1 min-w-0">
-        <p class="text-title-md text-on-surface tabular">${a.placas}</p>
-        <p class="text-body-sm text-on-surface-variant">${a.modelo || 'Sin modelo'}</p>
-        <p class="mt-space-xs text-body-md text-on-surface flex items-center gap-1"><span class="material-symbols-outlined text-[18px] text-apagado">person</span>${a.trabajador || '—'}</p>
-        <p class="text-body-sm text-on-surface-variant flex items-start gap-1"><span class="material-symbols-outlined text-[18px] text-apagado">precision_manufacturing</span><span class="min-w-0 break-words">${a.obra || '—'}</span></p>
+  pintar($('asignaciones'), html`<ul class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-gutter-sm md:gap-gutter">${grupos.map((g) => html`
+    <li class="bg-surface-container-lowest border border-linea border-l-4 border-l-electrico rounded-lg shadow-elev-1 p-space-md flex flex-col gap-space-sm">
+      <div class="flex items-start gap-space-md">
+        <span class="w-11 h-11 shrink-0 rounded bg-surface-container text-primary-container inline-flex items-center justify-center"><span class="material-symbols-outlined">local_shipping</span></span>
+        <div class="flex-1 min-w-0">
+          <p class="text-title-md text-on-surface tabular">${g.placas}</p>
+          <p class="text-body-sm text-on-surface-variant">${g.modelo || 'Sin modelo'}</p>
+        </div>
+        ${g.viajes.length > 1 ? badge(`${g.viajes.length} obras`, 'info') : ''}
       </div>
-      <button type="button" data-quitar="${a.id_asig_vehiculo}" class="w-12 h-12 md:w-10 md:h-10 shrink-0 inline-flex items-center justify-center rounded border border-linea text-peligro-texto hover:bg-peligro-tinte" aria-label="Quitar asignación de ${a.placas}" title="Quitar asignación"><span class="material-symbols-outlined">link_off</span></button>
+      <!-- Un renglón por obra a la que va el vehículo ese día, cada uno con su botón para quitarlo -->
+      <ul class="flex flex-col divide-y divide-linea border-t border-linea">${g.viajes.map((a) => html`
+        <li class="pt-space-sm pb-space-sm last:pb-0 flex items-start gap-space-sm">
+          <div class="flex-1 min-w-0">
+            <p class="text-body-md text-on-surface flex items-center gap-1"><span class="material-symbols-outlined text-[18px] text-apagado">person</span>${a.trabajador || '—'}</p>
+            <p class="text-body-sm text-on-surface-variant flex items-start gap-1"><span class="material-symbols-outlined text-[18px] text-apagado">precision_manufacturing</span><span class="min-w-0 break-words">${a.obra || '—'}</span></p>
+          </div>
+          <button type="button" data-quitar="${a.id_asig_vehiculo}" class="w-12 h-12 md:w-10 md:h-10 shrink-0 inline-flex items-center justify-center rounded border border-linea text-peligro-texto hover:bg-peligro-tinte" aria-label="Quitar asignación de ${a.placas} a ${a.obra || 'la obra'}" title="Quitar esta asignación"><span class="material-symbols-outlined">link_off</span></button>
+        </li>`)}</ul>
     </li>`)}</ul>`);
 }
 
@@ -89,8 +109,11 @@ function filtrados() {
   return estado.vehiculos.filter((v) => `${v.placas} ${v.modelo || ''} ${v.estado || ''}`.toLowerCase().includes(q));
 }
 
-// Quién trae el vehículo el día que se está viendo
-const conductorDelDia = (v) => estado.asignaciones.find((a) => a.id_vehiculo === v.id_vehiculo);
+// Quién trae el vehículo el día que se está viendo (si fue a varias obras con distintos conductores, los junta sin repetir)
+const conductoresDelDia = (v) => {
+  const nombres = [...new Set(estado.asignaciones.filter((a) => a.id_vehiculo === v.id_vehiculo).map((a) => a.trabajador || '—'))];
+  return nombres.length ? nombres.join(', ') : '—';
+};
 
 function botones(v) {
   return html`<button type="button" data-editar="${v.id_vehiculo}" class="w-12 h-12 md:w-10 md:h-10 inline-flex items-center justify-center rounded border border-linea text-primary-container hover:bg-surface-container" aria-label="Editar ${v.placas}" title="Editar"><span class="material-symbols-outlined">edit</span></button>
@@ -119,7 +142,7 @@ function pintarFlotilla() {
           <td class="px-space-lg py-space-sm text-tabular-code text-title-md whitespace-nowrap">${v.placas}</td>
           <td class="px-space-md py-space-sm text-body-md">${v.modelo || '—'}</td>
           <td class="px-space-md py-space-sm">${badgeEstado(v.estado)}</td>
-          <td class="px-space-md py-space-sm text-body-md">${conductorDelDia(v)?.trabajador || '—'}</td>
+          <td class="px-space-md py-space-sm text-body-md">${conductoresDelDia(v)}</td>
           <td class="px-space-md py-space-sm"><div class="flex justify-end gap-space-xs">${botones(v)}</div></td>
         </tr>`)}</tbody>
       </table>
@@ -127,7 +150,7 @@ function pintarFlotilla() {
     <ul class="md:hidden flex flex-col gap-space-sm">${lista.map((v) => html`<li class="bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 p-space-md flex flex-col gap-space-xs">
       <div class="flex items-start justify-between gap-space-sm"><p class="text-title-md text-on-surface tabular">${v.placas}</p>${badgeEstado(v.estado)}</div>
       <p class="text-body-sm text-on-surface-variant">${v.modelo || 'Sin modelo'}</p>
-      <p class="text-body-sm text-on-surface-variant">${etiquetaDia} lo maneja: <span class="text-on-surface">${conductorDelDia(v)?.trabajador || '—'}</span></p>
+      <p class="text-body-sm text-on-surface-variant">${etiquetaDia} lo maneja: <span class="text-on-surface">${conductoresDelDia(v)}</span></p>
       <div class="flex justify-end gap-space-xs">${botones(v)}</div>
     </li>`)}</ul>`);
 }

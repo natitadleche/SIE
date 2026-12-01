@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Materiales · SCOSIE</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=block" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="js/tailwind.config.js"></script>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body class="sie-protegida bg-surface text-on-surface font-sans antialiased">
+  <!-- Sidebar y barra superior los inserta js/layout.js -->
+  <main id="sie-main" class="sie-main">
+    <div class="px-margin-mobile md:px-margin xl:px-margin-desktop py-space-xl flex flex-col gap-space-xl max-w-[1600px]">
+
+      <!-- Encabezado -->
+      <header class="flex flex-col lg:flex-row lg:items-end gap-space-lg">
+        <div class="flex-1">
+          <p class="text-label-sm uppercase text-secondary tracking-wider flex items-center gap-1">
+            <span class="material-symbols-outlined text-[16px]">bolt</span>SCOSIE · Logística e inventarios
+          </p>
+          <h1 class="mt-space-xs text-headline-xl-mobile md:text-headline-xl text-primary">Materiales</h1>
+          <p class="mt-space-xs text-body-md text-on-surface-variant">Catálogo de materiales y registro de lo que se usa en cada obra.</p>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-space-sm">
+          <button type="button" id="btn-nuevo" class="inline-flex items-center justify-center gap-space-xs h-12 md:h-10 px-space-lg rounded border border-slate-300 bg-white hover:bg-slate-50 text-primary-container text-label-md">
+            <span class="material-symbols-outlined text-[20px]">add_circle</span>Registrar material
+          </button>
+          <button type="button" id="btn-uso" class="inline-flex items-center justify-center gap-space-xs h-12 md:h-10 px-space-lg rounded bg-primary-container hover:bg-nav text-white text-label-md">
+            <span class="material-symbols-outlined text-[20px]">playlist_add</span>Registrar uso en obra
+          </button>
+        </div>
+      </header>
+
+      <!-- Usos recientes -->
+      <section class="flex flex-col gap-space-md" aria-labelledby="titulo-usos">
+        <div>
+          <h2 id="titulo-usos" class="text-headline-md text-on-surface">Usos recientes</h2>
+          <p class="text-body-sm text-on-surface-variant">Los últimos 50 registros, del más reciente al más antiguo.</p>
+        </div>
+        <div id="usos"></div>
+      </section>
+
+      <!-- Catálogo -->
+      <section class="flex flex-col gap-space-md" aria-labelledby="titulo-catalogo">
+        <h2 id="titulo-catalogo" class="text-headline-md text-on-surface">Catálogo</h2>
+        <div class="bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 p-space-md">
+          <label class="relative block">
+            <span class="sr-only">Buscar material</span>
+            <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[20px] text-apagado" aria-hidden="true">search</span>
+            <input id="f-buscar" type="search" placeholder="Buscar por nombre, descripción o unidad…"
+                   class="w-full h-12 md:h-10 pl-10 pr-3 rounded border border-slate-300 bg-white text-body-md focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+          </label>
+        </div>
+        <p id="catalogo-info" class="text-body-sm text-on-surface-variant"></p>
+        <div id="catalogo"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ============ Modal: alta y edición de material ============ -->
+  <div id="modal-material" class="hidden fixed inset-0 z-[70] items-end sm:items-center justify-center p-0 sm:p-space-lg bg-[rgba(15,37,55,0.5)] backdrop-blur-[4px]">
+    <div role="dialog" aria-modal="true" aria-labelledby="mm-titulo" class="w-full sm:max-w-xl max-h-[92vh] flex flex-col bg-surface-container-lowest rounded-t-xl sm:rounded-lg shadow-elev-4">
+      <div class="p-space-lg border-b border-linea flex items-start gap-space-sm">
+        <div class="flex-1">
+          <p id="mm-etiqueta" class="text-label-sm uppercase text-secondary tracking-wider">Nuevo material</p>
+          <h2 id="mm-titulo" class="text-headline-md text-on-surface">Registrar material</h2>
+          <p class="text-body-sm text-on-surface-variant">Los campos marcados con * son obligatorios.</p>
+        </div>
+        <button type="button" data-cerrar-modal class="w-10 h-10 inline-flex items-center justify-center rounded text-on-surface-variant hover:bg-surface-container" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <form id="form-material" class="flex-1 overflow-y-auto p-space-lg grid grid-cols-1 sm:grid-cols-3 gap-space-lg" novalidate>
+        <div class="sm:col-span-2 flex flex-col gap-space-xs">
+          <label for="m-nombre" class="text-label-sm uppercase text-archivo-texto">Nombre *</label>
+          <input id="m-nombre" type="text" maxlength="150" placeholder="Ej. Cable THW calibre 12 AWG" class="campo h-12 md:h-10 px-3 rounded border border-slate-300 bg-white text-body-md focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+          <p class="error-campo hidden text-body-sm text-peligro-texto" data-para="m-nombre"></p>
+        </div>
+        <div class="flex flex-col gap-space-xs">
+          <label for="m-unidad" class="text-label-sm uppercase text-archivo-texto">Unidad de medida</label>
+          <input id="m-unidad" type="text" maxlength="20" list="unidades-comunes" placeholder="m, pza, tramo…" class="campo h-12 md:h-10 px-3 rounded border border-slate-300 bg-white text-body-md focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+          <datalist id="unidades-comunes">
+            <option value="m"></option><option value="pza"></option><option value="tramo"></option>
+            <option value="rollo"></option><option value="caja"></option><option value="kg"></option>
+          </datalist>
+        </div>
+        <div class="sm:col-span-3 flex flex-col gap-space-xs">
+          <label for="m-descripcion" class="text-label-sm uppercase text-archivo-texto">Descripción</label>
+          <textarea id="m-descripcion" rows="3" class="campo px-3 py-2 rounded border border-slate-300 bg-white text-body-md focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none"></textarea>
+        </div>
+        <div id="m-resultado" class="sm:col-span-3 hidden" role="alert"></div>
+      </form>
+      <div class="p-space-lg border-t border-linea flex flex-col-reverse sm:flex-row sm:justify-end gap-space-sm">
+        <button type="button" data-cerrar-modal class="h-12 md:h-10 px-space-lg rounded border border-slate-300 bg-white hover:bg-slate-50 text-primary-container text-label-md">Cancelar</button>
+        <button type="submit" id="btn-guardar-material" form="form-material" class="h-12 md:h-10 px-space-lg rounded bg-primary-container hover:bg-nav text-white text-label-md inline-flex items-center justify-center gap-space-xs disabled:opacity-60">
+          <span class="material-symbols-outlined text-[20px]">save</span>Guardar material
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ Modal: registrar uso de material ============ -->
+  <div id="modal-uso" class="hidden fixed inset-0 z-[70] items-end sm:items-center justify-center p-0 sm:p-space-lg bg-[rgba(15,37,55,0.5)] backdrop-blur-[4px]">
+    <div role="dialog" aria-modal="true" aria-labelledby="mu-titulo" class="w-full sm:max-w-xl max-h-[92vh] flex flex-col bg-surface-container-lowest rounded-t-xl sm:rounded-lg shadow-elev-4">
+      <div class="p-space-lg border-b border-linea flex items-start gap-space-sm">
+        <div class="flex-1">
+          <p class="text-label-sm uppercase text-secondary tracking-wider">Uso de material</p>
+          <h2 id="mu-titulo" class="text-headline-md text-on-surface">Registrar uso en obra</h2>
+          <p class="text-body-sm text-on-surface-variant">Registra lo que ya se usó: la fecha no puede ser futura.</p>
+        </div>
+        <button type="button" data-cerrar-modal class="w-10 h-10 inline-flex items-center justify-center rounded text-on-surface-variant hover:bg-surface-container" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <form id="form-uso" class="flex-1 overflow-y-auto p-space-lg grid grid-cols-1 sm:grid-cols-2 gap-space-lg" novalidate>
+        <div class="sm:col-span-2 flex flex-col gap-space-xs">
+          <label for="u-obra" class="text-label-sm uppercase text-archivo-texto">Obra *</label>
+          <select id="u-obra" class="campo h-12 md:h-10 px-3 rounded border border-slate-300 bg-white text-body-md focus:border-electrico focus:outline-none">
+            <option value="">Selecciona una obra…</option>
+          </select>
+          <p class="error-campo hidden text-body-sm text-peligro-texto" data-para="u-obra"></p>
+        </div>
+        <div class="sm:col-span-2 flex flex-col gap-space-xs">
+          <label for="u-material" class="text-label-sm uppercase text-archivo-texto">Material *</label>
+          <select id="u-material" class="campo h-12 md:h-10 px-3 rounded border border-slate-300 bg-white text-body-md focus:border-electrico focus:outline-none">
+            <option value="">Selecciona un material…</option>
+          </select>
+          <p class="error-campo hidden text-body-sm text-peligro-texto" data-para="u-material"></p>
+        </div>
+        <div class="flex flex-col gap-space-xs">
+          <label for="u-cantidad" class="text-label-sm uppercase text-archivo-texto">Cantidad *</label>
+          <div class="flex">
+            <input id="u-cantidad" type="number" min="0.01" max="99999999.99" step="0.01" inputmode="decimal" class="campo flex-1 min-w-0 h-12 md:h-10 px-3 rounded-l border border-slate-300 bg-white text-body-md tabular focus:border-electrico focus:ring-[3px] focus:ring-electrico/20 focus:outline-none">
+            <span id="u-unidad" class="inline-flex items-center px-3 rounded-r border border-l-0 border-slate-300 bg-[#F1F5F9] text-label-md text-apagado">—</span>
+          </div>
+          <p class="error-campo hidden text-body-sm text-peligro-texto" data-para="u-cantidad"></p>
+        </div>
+        <div class="flex flex-col gap-space-xs">
+          <label for="u-fecha" class="text-label-sm uppercase text-archivo-texto">Fecha *</label>
+          <input id="u-fecha" type="date" class="campo h-12 md:h-10 px-3 rounded border border-slate-300 bg-white text-body-md focus:border-electrico focus:outline-none">
+          <p class="error-campo hidden text-body-sm text-peligro-texto" data-para="u-fecha"></p>
+        </div>
+        <div id="u-resultado" class="sm:col-span-2 hidden" role="alert"></div>
+      </form>
+      <div class="p-space-lg border-t border-linea flex flex-col-reverse sm:flex-row sm:justify-end gap-space-sm">
+        <button type="button" data-cerrar-modal class="h-12 md:h-10 px-space-lg rounded border border-slate-300 bg-white hover:bg-slate-50 text-primary-container text-label-md">Cancelar</button>
+        <button type="submit" id="btn-guardar-uso" form="form-uso" class="h-12 md:h-10 px-space-lg rounded bg-primary-container hover:bg-nav text-white text-label-md inline-flex items-center justify-center gap-space-xs disabled:opacity-60">
+          <span class="material-symbols-outlined text-[20px]">playlist_add</span>Registrar uso
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/pages/materiales.js"></script>
+</body>
+</html>

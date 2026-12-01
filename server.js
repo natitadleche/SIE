@@ -51,11 +51,12 @@ function validarDatos(entrada, reglas) {
         } else if (r.tipo === 'decimal') {
             valor = Number(valor);
             if (!Number.isFinite(valor)) return { error: `El campo "${r.etiqueta}" debe ser un número.` };
-            if (r.mayorQueCero && valor <= 0) return { error: `El campo "${r.etiqueta}" debe ser mayor que 0.` };
+            // Se redondea a 2 decimales ANTES de revisar, igual que lo guardará DECIMAL(10,2) (así 0.004 cuenta como 0)
+            valor = Math.round(valor * 100) / 100;
+            if (r.mayorQueCero && valor <= 0) return { error: `El campo "${r.etiqueta}" debe ser mayor que 0 (mínimo 0.01).` };
             if (valor < 0) return { error: `El campo "${r.etiqueta}" no puede ser negativo.` };
             // DECIMAL(10,2) admite hasta 99,999,999.99
             if (valor > 99999999.99) return { error: `El campo "${r.etiqueta}" es demasiado grande (máximo 99,999,999.99).` };
-            valor = Math.round(valor * 100) / 100;
         } else if (r.tipo === 'fecha') {
             const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(valor));
             const d = m && new Date(+m[1], +m[2] - 1, +m[3]);
@@ -645,8 +646,10 @@ app.get('/api/asignaciones-vehiculo', (req, res) => {
 });
 
 // Asigna un vehículo a un trabajador para una obra en una fecha.
-// Reglas: el vehículo no puede estar en taller ni asignado ese mismo día, el trabajador debe saber manejar
-// y no puede tener otro vehículo ese día, y la obra no puede estar terminada.
+// Reglas: el vehículo no puede estar en taller, el trabajador debe saber manejar y no puede tener otro
+// vehículo ese día, y la obra no puede estar terminada.
+// Un mismo vehículo SÍ puede ir a varias obras el mismo día (ej. obra A en la mañana y B en la tarde),
+// pero no se acepta repetir exactamente la misma asignación (mismo vehículo, misma obra, misma fecha).
 app.post('/api/asignaciones-vehiculo', (req, res) => {
     const v = validarDatos(req.body, {
         id_vehiculo: { etiqueta: 'Vehículo', tipo: 'entero', requerido: true },
@@ -670,10 +673,14 @@ app.post('/api/asignaciones-vehiculo', (req, res) => {
         if (obra.length === 0) throw new ErrorNegocio(400, 'La obra seleccionada no existe.');
         if (obra[0].estado === 'Terminada') throw new ErrorNegocio(400, 'No se puede asignar un vehículo a una obra terminada.');
 
-        const ocupado = await q("SELECT id_asig_vehiculo FROM ASIGNACION_VEHICULOS WHERE id_vehiculo = ? AND fecha = ?", [id_vehiculo, fecha]);
-        if (ocupado.length > 0) throw new ErrorNegocio(409, `El vehículo ${veh[0].placas} ya está asignado ese día.`);
-        const conVehiculo = await q("SELECT id_asig_vehiculo FROM ASIGNACION_VEHICULOS WHERE id_usuario = ? AND fecha = ?", [id_usuario, fecha]);
-        if (conVehiculo.length > 0) throw new ErrorNegocio(409, `${usr[0].nombre} ya tiene un vehículo asignado ese día.`);
+        const repetida = await q("SELECT id_asig_vehiculo FROM ASIGNACION_VEHICULOS WHERE id_vehiculo = ? AND id_obra = ? AND fecha = ?",
+            [id_vehiculo, id_obra, fecha]);
+        if (repetida.length > 0) throw new ErrorNegocio(409, `El vehículo ${veh[0].placas} ya está asignado a esa obra ese día.`);
+
+        // Un trabajador solo maneja un vehículo por día (puede ser el mismo vehículo en otra obra, pero no otro vehículo)
+        const otroVehiculo = await q(`SELECT ve.placas FROM ASIGNACION_VEHICULOS av JOIN VEHICULOS ve ON av.id_vehiculo = ve.id_vehiculo
+                                      WHERE av.id_usuario = ? AND av.fecha = ? AND av.id_vehiculo <> ?`, [id_usuario, fecha, id_vehiculo]);
+        if (otroVehiculo.length > 0) throw new ErrorNegocio(409, `${usr[0].nombre} ya tiene asignado otro vehículo (${otroVehiculo[0].placas}) ese día.`);
 
         const r = await q("INSERT INTO ASIGNACION_VEHICULOS (id_vehiculo, id_usuario, id_obra, fecha) VALUES (?, ?, ?, ?)",
             [id_vehiculo, id_usuario, id_obra, fecha]);
@@ -795,12 +802,21 @@ app.get('/api/personal/resumen', (req, res) => {
     const query = `
         SELECT 
             COUNT(*) as total,
-            CAST(SUM(CASE WHEN sabe_manejar = 1 THEN 1 ELSE 0 END) AS UNSIGNED) as saben_manejar
+            CAST(SUM(CASE WHEN sabe_manejar = 1 THEN 1 ELSE 0 END) AS UNSIGNED) as saben_manejar,
+            CAST(SUM(CASE WHEN rol = 'JefeAdmin' THEN 1 ELSE 0 END) AS UNSIGNED) as jefes,
+            CAST(SUM(CASE WHEN rol = 'Admin' THEN 1 ELSE 0 END) AS UNSIGNED) as admins,
+            CAST(SUM(CASE WHEN rol = 'Personal' THEN 1 ELSE 0 END) AS UNSIGNED) as personal
         FROM USUARIOS
     `;
     db.query(query, (err, results) => {
         if (err) return res.status(500).json({ success: false });
-        res.json({ success: true, data: results[0] });
+        const r = results[0];
+        // El dashboard lee los conteos agrupados por rol en "por_rol" (con la BD vacía, SUM da NULL y se cuenta como 0)
+        res.json({ success: true, data: {
+            total: r.total,
+            saben_manejar: Number(r.saben_manejar || 0),
+            por_rol: { JefeAdmin: Number(r.jefes || 0), Admin: Number(r.admins || 0), Personal: Number(r.personal || 0) },
+        } });
     });
 });
 
@@ -820,12 +836,160 @@ app.get('/api/prestamos/abiertos', (req, res) => {
     });
 });
 
-// --- FUNCIONES EN CONSTRUCCIÓN (Aún no terminadas) ---
+// --- MATERIALES (catálogo: alta, consulta, cambios y baja) ---
 
-// Espacio reservado para mostrar en el futuro cuánto material se gastó en el mes
+// Reglas que debe cumplir un material, según la tabla MATERIALES de creacion.sql
+const REGLAS_MATERIAL = {
+    nombre:        { etiqueta: 'Nombre', tipo: 'texto', requerido: true, max: 150 },
+    descripcion:   { etiqueta: 'Descripción', tipo: 'texto', max: 65535 },
+    unidad_medida: { etiqueta: 'Unidad de medida', tipo: 'texto', max: 20 },
+};
+
+// Consulta base de materiales: incluye cuántas veces se ha usado y cuánto se ha gastado en total
+const SELECT_MATERIALES = `
+    SELECT m.id_material, m.nombre, m.descripcion, m.unidad_medida,
+           (SELECT COUNT(*) FROM USO_MATERIALES um WHERE um.id_material = m.id_material) AS usos,
+           (SELECT COALESCE(SUM(um.cantidad), 0) FROM USO_MATERIALES um WHERE um.id_material = m.id_material) AS cantidad_total
+    FROM MATERIALES m
+`;
+
+// Cuánto material se gastó en el mes actual, sumado por material (lo usa el dashboard).
+// Va ANTES de /api/materiales/:id para que "consumo-mes" no se confunda con un id.
 app.get('/api/materiales/consumo-mes', (req, res) => {
-    res.json({ success: true, data: [] });
+    const query = `
+        SELECT m.id_material, m.nombre AS material, m.unidad_medida AS unidad,
+               SUM(um.cantidad) AS cantidad, COUNT(*) AS registros
+        FROM USO_MATERIALES um
+        JOIN MATERIALES m ON um.id_material = m.id_material
+        WHERE um.fecha >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+          AND um.fecha < DATE_FORMAT(CURDATE(), '%Y-%m-01') + INTERVAL 1 MONTH
+        GROUP BY m.id_material, m.nombre, m.unidad_medida
+        ORDER BY cantidad DESC
+        LIMIT 10
+    `;
+    db.query(query, (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar el consumo del mes');
+        res.json({ success: true, data: results });
+    });
 });
+
+// Entrega el catálogo completo de materiales, ordenado por nombre
+app.get('/api/materiales', (req, res) => {
+    db.query(`${SELECT_MATERIALES} ORDER BY m.nombre`, (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar los materiales');
+        res.json({ success: true, data: results });
+    });
+});
+
+// Entrega los datos de un solo material
+app.get('/api/materiales/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del material no es válido.' });
+    db.query(`${SELECT_MATERIALES} WHERE m.id_material = ?`, [id], (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar el material');
+        if (results.length === 0) return res.status(404).json({ success: false, message: 'El material no existe.' });
+        res.json({ success: true, data: results[0] });
+    });
+});
+
+// Registra un material nuevo en el catálogo
+app.post('/api/materiales', (req, res) => {
+    const v = validarDatos(req.body, REGLAS_MATERIAL);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { nombre, descripcion, unidad_medida } = v.datos;
+    db.query("INSERT INTO MATERIALES (nombre, descripcion, unidad_medida) VALUES (?, ?, ?)", [nombre, descripcion, unidad_medida], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'guardar el material');
+        res.status(201).json({ success: true, message: 'Material registrado.', data: { id_material: result.insertId } });
+    });
+});
+
+// Cambia los datos de un material
+app.put('/api/materiales/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del material no es válido.' });
+    const v = validarDatos(req.body, REGLAS_MATERIAL);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { nombre, descripcion, unidad_medida } = v.datos;
+    db.query("UPDATE MATERIALES SET nombre = ?, descripcion = ?, unidad_medida = ? WHERE id_material = ?", [nombre, descripcion, unidad_medida, id], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'actualizar el material');
+        if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'El material no existe.' });
+        res.json({ success: true, message: 'Material actualizado.' });
+    });
+});
+
+// Borra un material (solo si nunca se ha usado en una obra)
+app.delete('/api/materiales/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del material no es válido.' });
+    db.query("DELETE FROM MATERIALES WHERE id_material = ?", [id], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'eliminar el material');
+        if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'El material no existe.' });
+        res.json({ success: true, message: 'Material eliminado.' });
+    });
+});
+
+// --- USO DE MATERIALES EN OBRAS ---
+
+// Entrega los últimos 50 usos de material registrados (si se manda ?id_obra=N, solo los de esa obra)
+app.get('/api/uso-materiales', (req, res) => {
+    let filtro = '';
+    const params = [];
+    if (req.query.id_obra !== undefined) {
+        const idObra = Number(req.query.id_obra);
+        if (!Number.isInteger(idObra) || idObra < 1) return res.status(400).json({ success: false, message: 'El id de la obra no es válido.' });
+        filtro = 'WHERE um.id_obra = ?';
+        params.push(idObra);
+    }
+    const query = `
+        SELECT um.id_uso_material, um.fecha, um.cantidad,
+               um.id_material, m.nombre AS material, m.unidad_medida AS unidad,
+               um.id_obra, o.nombre AS obra
+        FROM USO_MATERIALES um
+        JOIN MATERIALES m ON um.id_material = m.id_material
+        LEFT JOIN OBRAS o ON um.id_obra = o.id_obra
+        ${filtro}
+        ORDER BY um.fecha DESC, um.id_uso_material DESC
+        LIMIT 50
+    `;
+    db.query(query, params, (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar los usos de material');
+        res.json({ success: true, data: results });
+    });
+});
+
+// Registra cuánto material se usó en una obra en una fecha.
+// La cantidad debe ser mayor que 0 y la fecha no puede ser futura (se registra lo que ya se usó).
+app.post('/api/uso-materiales', (req, res) => {
+    const v = validarDatos(req.body, {
+        id_obra:     { etiqueta: 'Obra', tipo: 'entero', requerido: true },
+        id_material: { etiqueta: 'Material', tipo: 'entero', requerido: true },
+        cantidad:    { etiqueta: 'Cantidad', tipo: 'decimal', requerido: true, mayorQueCero: true },
+        fecha:       { etiqueta: 'Fecha', tipo: 'fecha', requerido: true },
+    });
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { id_obra, id_material, cantidad, fecha } = v.datos;
+    // Las fechas "AAAA-MM-DD" se pueden comparar como texto
+    if (fecha > fechaLocalHoy()) return res.status(400).json({ success: false, message: 'La fecha no puede ser futura: registra el material cuando ya se haya usado.' });
+
+    const query = "INSERT INTO USO_MATERIALES (id_obra, id_material, cantidad, fecha) VALUES (?, ?, ?, ?)";
+    db.query(query, [id_obra, id_material, cantidad, fecha], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'registrar el uso de material');
+        res.status(201).json({ success: true, message: 'Uso de material registrado.', data: { id_uso_material: result.insertId } });
+    });
+});
+
+// Borra un registro de uso de material (por ejemplo, si se capturó mal)
+app.delete('/api/uso-materiales/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del registro no es válido.' });
+    db.query("DELETE FROM USO_MATERIALES WHERE id_uso_material = ?", [id], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'eliminar el registro de uso');
+        if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'El registro de uso no existe.' });
+        res.json({ success: true, message: 'Registro de uso eliminado.' });
+    });
+});
+
+// --- FUNCIONES EN CONSTRUCCIÓN (Aún no terminadas) ---
 
 // Espacio reservado para mostrar en el futuro los últimos movimientos del sistema
 app.get('/api/actividad-reciente', (req, res) => {

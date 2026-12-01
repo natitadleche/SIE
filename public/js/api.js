@@ -254,6 +254,43 @@ export async function consumoMateriales() {
   return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
+// Trae el catálogo de materiales (con cuántas veces se ha usado cada uno)
+export async function materiales() {
+  const r = await solicitar('/api/materiales');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
+}
+
+// Registra un material nuevo en el catálogo
+export async function crearMaterial(datos) {
+  return solicitar('/api/materiales', { metodo: 'POST', cuerpo: datos });
+}
+
+// Guarda los cambios de un material
+export async function actualizarMaterial(id, datos) {
+  return solicitar(`/api/materiales/${encodeURIComponent(id)}`, { metodo: 'PUT', cuerpo: datos });
+}
+
+// Borra un material (el servidor lo impide si ya se usó en alguna obra)
+export async function eliminarMaterial(id) {
+  return solicitar(`/api/materiales/${encodeURIComponent(id)}`, { metodo: 'DELETE' });
+}
+
+// Trae los últimos usos de material registrados
+export async function usosMaterial() {
+  const r = await solicitar('/api/uso-materiales');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
+}
+
+// Registra cuánto material se usó en una obra en una fecha
+export async function registrarUsoMaterial({ id_obra, id_material, cantidad, fecha }) {
+  return solicitar('/api/uso-materiales', { metodo: 'POST', cuerpo: { id_obra, id_material, cantidad, fecha } });
+}
+
+// Borra un registro de uso de material capturado por error
+export async function eliminarUsoMaterial(id) {
+  return solicitar(`/api/uso-materiales/${encodeURIComponent(id)}`, { metodo: 'DELETE' });
+}
+
 // Consulta qué herramientas están prestadas y aún no se devuelven
 export async function prestamosAbiertos() {
   const r = await solicitar('/api/prestamos/abiertos');

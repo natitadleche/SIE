@@ -189,7 +189,7 @@ function cargarAsistenciaSemanal() {
  * LISTA DE MATERIALES MÁS USADOS EN EL MES
  * ===================================================================== */
 function cargarMateriales() {
-  const cab = encabezado('Almacén', 'Materiales más usados este mes', chipDemo());
+  const cab = encabezado('Almacén', 'Materiales más usados este mes');
   return seccion('materiales', cab, api.consumoMateriales, (el, r) => {
     if (r.data.length === 0) { pintar(el, html`${cab}${estadoVacio('Sin consumo registrado este mes')}`); return; }
     

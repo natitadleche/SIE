@@ -22,7 +22,7 @@ const MENU = [
   ] },
   { grupo: 'Logística e inventarios', items: [
     { id: 'herramientas', texto: 'Herramientas y Equipos', icono: 'construction', href: 'herramientas.html' },
-    { id: 'materiales', texto: 'Materiales', icono: 'inventory_2' },
+    { id: 'materiales', texto: 'Materiales', icono: 'inventory_2', href: 'materiales.html' },
     { id: 'vehiculos', texto: 'Flotilla de Vehículos', icono: 'local_shipping', href: 'vehiculos.html' },
   ] },
   { grupo: 'Gestión especializada', items: [

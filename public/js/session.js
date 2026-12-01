@@ -12,8 +12,8 @@ const CLAVE = 'scosie.sesion';
 
 // Lista que define a qué pantallas puede entrar cada tipo de puesto
 export const PERMISOS = {
-  JefeAdmin: ['panel', 'asistencia', 'dashboard', 'obras', 'clientes', 'personal', 'herramientas', 'vehiculos'],
-  Admin:     ['panel', 'asistencia', 'dashboard', 'obras', 'clientes', 'personal', 'herramientas', 'vehiculos'],
+  JefeAdmin: ['panel', 'asistencia', 'dashboard', 'obras', 'clientes', 'personal', 'herramientas', 'vehiculos', 'materiales'],
+  Admin:     ['panel', 'asistencia', 'dashboard', 'obras', 'clientes', 'personal', 'herramientas', 'vehiculos', 'materiales'],
   Personal:  ['panel', 'asistencia'],
 };
 
