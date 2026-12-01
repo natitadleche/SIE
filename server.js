@@ -734,21 +734,7 @@ app.delete('/api/asignaciones-vehiculo/:id', (req, res) => {
     });
 });
 
-// --- CONTROL DE REPORTES Y ASISTENCIAS ---
-
-// Cuenta cuántos reportes (bitácoras) se hicieron hoy y cuántos ya se subieron a Notion
-app.get('/api/bitacoras/resumen-hoy', (req, res) => {
-    const query = `
-        SELECT COUNT(*) AS registradas, 
-               SUM(CASE WHEN sincronizado_notion = 1 THEN 1 ELSE 0 END) AS sincronizadas_notion 
-        FROM BITACORAS 
-        WHERE DATE(fecha) = CURDATE()
-    `;
-    db.query(query, (err, results) => {
-        if (err) return res.status(500).json({ success: false });
-        res.json({ success: true, data: results[0] });
-    });
-});
+// --- CONTROL DE ASISTENCIAS ---
 
 // Revisa a qué hora entró y salió hoy un trabajador (si aún no entra, muestra los datos vacíos)
 app.get('/api/asistencia/hoy', (req, res) => {
