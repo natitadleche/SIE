@@ -4,8 +4,6 @@ Prototipo web de gestión para una empresa de **instalaciones eléctricas de baj
 
 Es un proyecto académico de la materia **Base de Datos**: el foco está en el modelo relacional (llaves foráneas, vistas, procedimiento almacenado, transacciones) y en una API REST que lo explota desde una interfaz web responsive.
 
-![Dashboard administrativo](docs/capturas/03-dashboard.png)
-
 ---
 
 ## Contenido
@@ -16,9 +14,8 @@ Es un proyecto académico de la materia **Base de Datos**: el foco está en el m
 4. [Reglas de negocio](#reglas-de-negocio)
 5. [Instalación en Windows](#instalación-en-windows)
 6. [API](#api)
-7. [Capturas](#capturas)
-8. [Limitaciones conocidas](#limitaciones-conocidas)
-9. [Trabajo futuro](#trabajo-futuro)
+7. [Limitaciones conocidas](#limitaciones-conocidas)
+8. [Trabajo futuro](#trabajo-futuro)
 
 ---
 
@@ -122,8 +119,6 @@ SIE/
 │       ├── utils.js           # Escapado de HTML, fechas locales, etiquetas, avisos y diálogo de confirmación
 │       ├── tailwind.config.js # Tokens de diseño (colores, tipografía, espaciado)
 │       └── pages/             # Un archivo por pantalla
-└── docs/
-    └── capturas/              # Capturas de pantalla del README
 ```
 
 ---
@@ -449,30 +444,13 @@ Base: `http://localhost:3000/api`. Todas las rutas responden JSON y pueden respo
 | DELETE | `/api/materiales/:id` | Elimina un material que nunca se usó. | 200, 400, 404, 409 |
 | GET | `/api/uso-materiales[?id_obra=N]` | Últimos 50 usos, opcionalmente solo de una obra. | 200, 400 |
 | POST | `/api/uso-materiales` | Registra un uso `{ id_obra, id_material, cantidad, fecha }`. | 201, 400 |
-| DELETE | `/api/uso-materiales/:id` | Borra un uso capturado por error. | 200, 400, 404 |
+| DELETE | `/api/uso-materiales/:id` | Borra un uso registrado por error. | 200, 400, 404 |
 
 ### Dashboard
 
 | Método | Ruta | Descripción | Respuestas |
 |---|---|---|---|
 | GET | `/api/actividad-reciente` | Últimos 10 eventos `{ tipo, descripcion, fecha }`: préstamos, devoluciones, usos de material y entradas de asistencia (`UNION ALL`, máximo 3 por tipo). | 200 |
-
----
-
-## Capturas
-
-Pantallas con los datos de `datos_prueba.sql`. Los archivos están en `docs/capturas/`.
-
-| | |
-|---|---|
-| ![Inicio de sesión](docs/capturas/01-login.png) **Inicio de sesión** | ![Panel del jefe](docs/capturas/02-panel-jefe.png) **Panel General (JefeAdmin)** |
-| ![Dashboard](docs/capturas/03-dashboard.png) **Dashboard** | ![Obras](docs/capturas/04-obras.png) **Obras** |
-| ![Expediente de obra](docs/capturas/05-obra-expediente.png) **Expediente de obra** | ![Formulario de obra](docs/capturas/06-obra-formulario.png) **Editar obra** |
-| ![Clientes](docs/capturas/07-clientes.png) **Clientes** | ![Herramientas](docs/capturas/08-herramientas.png) **Herramientas y préstamos** |
-| ![Préstamo](docs/capturas/09-herramienta-prestamo.png) **Prestar herramienta** | ![Vehículos](docs/capturas/10-vehiculos.png) **Flotilla y asignaciones del día** |
-| ![Materiales](docs/capturas/11-materiales.png) **Materiales** | ![Eliminar con historial](docs/capturas/12-error-409.png) **Borrado con historial (409)** |
-| ![Mi Asistencia](docs/capturas/13-asistencia-personal.png) **Mi Asistencia (Personal)** | ![Panel del trabajador](docs/capturas/14-panel-personal.png) **Panel General (Personal)** |
-| ![Obras en celular](docs/capturas/15-movil-obras.png) **Obras a 375 px** | ![Asistencia en celular](docs/capturas/16-movil-asistencia.png) **Mi Asistencia a 375 px** |
 
 ---
 
