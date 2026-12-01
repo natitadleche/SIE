@@ -989,11 +989,65 @@ app.delete('/api/uso-materiales/:id', (req, res) => {
     });
 });
 
-// --- FUNCIONES EN CONSTRUCCIÓN (Aún no terminadas) ---
+// --- ACTIVIDAD RECIENTE (lo último que pasó en el sistema, para el dashboard) ---
 
-// Espacio reservado para mostrar en el futuro los últimos movimientos del sistema
+// Junta en una sola lista los últimos préstamos, devoluciones, usos de material y entradas de asistencia.
+// Cada evento tiene la forma { tipo, descripcion, fecha } y se regresan los 10 más recientes.
+// - tipo: 'prestamo' | 'devolucion' | 'uso_material' | 'asistencia'
+// - Las tablas solo guardan la fecha (sin hora), salvo asistencia (hora_entrada); por eso, dentro de un
+//   mismo día van primero las entradas (por hora) y después los demás eventos, del registro más nuevo al más viejo.
+// - Cada parte trae a lo más 10 filas antes de unirse, para no leer tablas completas.
 app.get('/api/actividad-reciente', (req, res) => {
-    res.json({ success: true, data: [] });
+    // Quita los ceros sobrantes de una cantidad DECIMAL: 250.00 -> 250, 30.50 -> 30.5
+    const cantidadLimpia = "TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM um.cantidad))";
+    const query = `
+        SELECT tipo, descripcion, fecha
+        FROM (
+            (SELECT 'prestamo' AS tipo,
+                    CONCAT(COALESCE(u.nombre, 'Un trabajador'), ' recibió ', h.nombre, ' para ', COALESCE(o.nombre, 'una obra')) AS descripcion,
+                    p.fecha_prestamo AS fecha, NULL AS hora, p.id_prestamo AS orden
+             FROM PRESTAMO_HERRAMIENTAS p
+             JOIN HERRAMIENTAS h ON p.id_herramienta = h.id_herramienta
+             LEFT JOIN USUARIOS u ON p.id_usuario = u.id_usuario
+             LEFT JOIN OBRAS o ON p.id_obra = o.id_obra
+             WHERE p.fecha_prestamo IS NOT NULL
+             ORDER BY p.fecha_prestamo DESC, p.id_prestamo DESC LIMIT 10)
+            UNION ALL
+            (SELECT 'devolucion',
+                    CONCAT(COALESCE(u.nombre, 'Un trabajador'), ' devolvió ', h.nombre),
+                    p.fecha_devolucion, NULL, p.id_prestamo
+             FROM PRESTAMO_HERRAMIENTAS p
+             JOIN HERRAMIENTAS h ON p.id_herramienta = h.id_herramienta
+             LEFT JOIN USUARIOS u ON p.id_usuario = u.id_usuario
+             WHERE p.fecha_devolucion IS NOT NULL
+             ORDER BY p.fecha_devolucion DESC, p.id_prestamo DESC LIMIT 10)
+            UNION ALL
+            (SELECT 'uso_material',
+                    CONCAT(${cantidadLimpia}, ' ', COALESCE(m.unidad_medida, ''), ' de ', m.nombre, ' en ', COALESCE(o.nombre, 'una obra')),
+                    um.fecha, NULL, um.id_uso_material
+             FROM USO_MATERIALES um
+             JOIN MATERIALES m ON um.id_material = m.id_material
+             LEFT JOIN OBRAS o ON um.id_obra = o.id_obra
+             WHERE um.fecha IS NOT NULL
+             ORDER BY um.fecha DESC, um.id_uso_material DESC LIMIT 10)
+            UNION ALL
+            (SELECT 'asistencia',
+                    CONCAT(u.nombre, ' registró entrada a las ', TIME_FORMAT(ad.hora_entrada, '%H:%i'),
+                           IF(ad.ubicacion IS NULL OR ad.ubicacion = '', '', CONCAT(' en ', ad.ubicacion))),
+                    ad.fecha, ad.hora_entrada, ad.id_asistencia
+             FROM ASISTENCIA_DIARIA ad
+             JOIN USUARIOS u ON ad.id_usuario = u.id_usuario
+             WHERE ad.hora_entrada IS NOT NULL
+             ORDER BY ad.fecha DESC, ad.hora_entrada DESC LIMIT 10)
+        ) AS eventos
+        -- Si un préstamo se devuelve el mismo día, la devolución (que pasó después) va primero
+        ORDER BY fecha DESC, hora DESC, orden DESC, (tipo = 'devolucion') DESC
+        LIMIT 10
+    `;
+    db.query(query, (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar la actividad reciente');
+        res.json({ success: true, data: results });
+    });
 });
 
 // --- RESPUESTAS PARA PETICIONES QUE NO SE PUEDEN ATENDER ---

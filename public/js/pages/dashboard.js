@@ -248,21 +248,30 @@ function cargarHerramientas() {
 /* =====================================================================
  * HISTORIAL DE MOVIMIENTOS RECIENTES EN EL SISTEMA
  * ===================================================================== */
-const ICONO_ACTIVIDAD = { bitacora: 'photo_camera', prestamo: 'construction', vehiculo: 'local_shipping' };
+// Título e ícono de cada tipo de evento que regresa GET /api/actividad-reciente ({ tipo, descripcion, fecha })
+const TIPO_ACTIVIDAD = {
+  prestamo: { titulo: 'Préstamo de herramienta', icono: 'construction' },
+  devolucion: { titulo: 'Devolución de herramienta', icono: 'assignment_return' },
+  uso_material: { titulo: 'Uso de material', icono: 'inventory_2' },
+  asistencia: { titulo: 'Entrada registrada', icono: 'badge' },
+};
 
 function cargarActividad() {
-  const cab = encabezado('Registro', 'Actividad reciente', chipDemo());
+  const cab = encabezado('Registro', 'Actividad reciente');
   return seccion('actividad', cab, api.actividadReciente, (el, r) => {
     if (r.data.length === 0) { pintar(el, html`${cab}${estadoVacio('Sin actividad reciente')}`); return; }
-    
-    // Muestra tarjetas con los últimos eventos ocurridos (fotos de bitácoras, préstamos o uso de vehículos)
-    pintar(el, html`${cab}<ul class="flex flex-col gap-space-sm">${r.data.map((a) => html`<li class="flex gap-space-md p-space-md rounded bg-surface-container-low border border-linea">
-      <span class="w-10 h-10 shrink-0 rounded bg-primary-container text-white inline-flex items-center justify-center"><span class="material-symbols-outlined text-[20px]">${ICONO_ACTIVIDAD[a.tipo] || 'info'}</span></span>
+
+    // Muestra los últimos 10 movimientos: préstamos, devoluciones, usos de material y entradas de asistencia
+    pintar(el, html`${cab}<ul class="flex flex-col gap-space-sm">${r.data.map((a) => {
+      const tipo = TIPO_ACTIVIDAD[a.tipo] || { titulo: 'Movimiento', icono: 'info' };
+      return html`<li class="flex gap-space-md p-space-md rounded bg-surface-container-low border border-linea">
+      <span class="w-10 h-10 shrink-0 rounded bg-primary-container text-white inline-flex items-center justify-center"><span class="material-symbols-outlined text-[20px]">${tipo.icono}</span></span>
       <div class="flex-1 min-w-0">
-        <div class="flex flex-wrap items-baseline justify-between gap-x-space-sm"><p class="text-title-md text-on-surface">${a.titulo}</p>
+        <div class="flex flex-wrap items-baseline justify-between gap-x-space-sm"><p class="text-title-md text-on-surface">${tipo.titulo}</p>
           <p class="text-body-sm text-on-surface-variant tabular">${formatoFechaCorta(a.fecha)}</p></div>
-        <p class="text-body-md text-on-surface-variant">${a.detalle}</p>
-      </div></li>`)}</ul>`);
+        <p class="text-body-md text-on-surface-variant break-words">${a.descripcion}</p>
+      </div></li>`;
+    })}</ul>`);
   });
 }
 
