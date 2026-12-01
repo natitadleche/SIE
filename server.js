@@ -924,6 +924,9 @@ async function leerTrabajadorEditable(q, id) {
     return filas[0];
 }
 
+// Mensaje para quien intenta editar (datos o contraseña) a alguien dado de baja
+const MENSAJE_EDITAR_BAJA = 'El trabajador está dado de baja. Reactívalo primero para editarlo.';
+
 // Entrega los datos de un solo usuario (sin contraseña)
 app.get('/api/personal/:id', (req, res) => {
     const id = leerId(req);
@@ -945,7 +948,8 @@ app.put('/api/personal/:id', (req, res) => {
     if (!/^\d{10}$/.test(telefono)) return res.status(400).json({ success: false, message: 'El teléfono debe tener 10 dígitos.' });
 
     transaccion(res, 'actualizar al trabajador', async (q) => {
-        await leerTrabajadorEditable(q, id);
+        const t = await leerTrabajadorEditable(q, id);
+        if (!t.activo) throw new ErrorNegocio(409, MENSAJE_EDITAR_BAJA);
         try {
             await q("UPDATE USUARIOS SET nombre = ?, telefono = ?, contacto_emergencia = ?, sabe_manejar = ? WHERE id_usuario = ?",
                 [nombre, telefono, contacto, sabe_manejar || 0, id]);
@@ -965,7 +969,8 @@ app.put('/api/personal/:id/password', (req, res) => {
     if (v.error) return res.status(400).json({ success: false, message: v.error });
 
     transaccion(res, 'restablecer la contraseña', async (q) => {
-        await leerTrabajadorEditable(q, id);
+        const t = await leerTrabajadorEditable(q, id);
+        if (!t.activo) throw new ErrorNegocio(409, MENSAJE_EDITAR_BAJA);
         await q("UPDATE USUARIOS SET password = ? WHERE id_usuario = ?", [v.datos.password, id]);
     }, () => res.json({ success: true, message: 'Contraseña restablecida.' }));
 });
