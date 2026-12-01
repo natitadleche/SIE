@@ -21,9 +21,9 @@ const MENU = [
     { id: 'clientes', texto: 'Clientes', icono: 'handshake', href: 'clientes.html' },
   ] },
   { grupo: 'Logística e inventarios', items: [
-    { id: 'herramientas', texto: 'Herramientas y Equipos', icono: 'construction' },
+    { id: 'herramientas', texto: 'Herramientas y Equipos', icono: 'construction', href: 'herramientas.html' },
     { id: 'materiales', texto: 'Materiales', icono: 'inventory_2' },
-    { id: 'vehiculos', texto: 'Flotilla de Vehículos', icono: 'local_shipping' },
+    { id: 'vehiculos', texto: 'Flotilla de Vehículos', icono: 'local_shipping', href: 'vehiculos.html' },
   ] },
   { grupo: 'Gestión especializada', items: [
     { id: 'dictamenes', texto: 'Dictámenes Eléctricos', icono: 'verified' },

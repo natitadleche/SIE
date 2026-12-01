@@ -43,6 +43,7 @@ function validarDatos(entrada, reglas) {
 
         if (r.tipo === 'texto') {
             if (typeof valor !== 'string') return { error: `El campo "${r.etiqueta}" debe ser texto.` };
+            if (r.min && valor.length < r.min) return { error: `El campo "${r.etiqueta}" debe tener al menos ${r.min} caracteres.` };
             if (r.max && valor.length > r.max) return { error: `El campo "${r.etiqueta}" admite máximo ${r.max} caracteres.` };
         } else if (r.tipo === 'entero') {
             valor = Number(valor);
@@ -102,6 +103,44 @@ function responderErrorBD(res, err, accion) {
     }
     console.error(`Error al ${accion}:`, err.code, err.sqlMessage);
     return res.status(500).json({ success: false, message: `Error al ${accion}.` });
+}
+
+// Error "esperado" dentro de una transacción (por ejemplo, la herramienta ya está prestada).
+// Lleva el código HTTP con el que se debe responder.
+class ErrorNegocio extends Error {
+    constructor(status, message) { super(message); this.status = status; }
+}
+
+// Ejecuta varios pasos en la base de datos como UNA sola operación (transacción):
+// o se guardan todos los cambios, o no se guarda ninguno.
+// - pasos: función async que recibe q(sql, params) para hacer consultas con la misma conexión.
+// - Si pasos lanza un ErrorNegocio, se deshace todo y se responde con su código y mensaje.
+// - Si algo falla en MySQL, se deshace todo y se responde con responderErrorBD.
+function transaccion(res, accion, pasos, alTerminar) {
+    db.getConnection((errCon, con) => {
+        if (errCon) return responderErrorBD(res, errCon, accion);
+
+        // Convierte con.query (que usa callbacks) en una promesa para poder escribir los pasos en orden
+        const q = (sql, params = []) => new Promise((ok, falla) => {
+            con.query(sql, params, (err, resultado) => (err ? falla(err) : ok(resultado)));
+        });
+
+        con.beginTransaction(async (errInicio) => {
+            if (errInicio) { con.release(); return responderErrorBD(res, errInicio, accion); }
+            try {
+                const resultado = await pasos(q);
+                await new Promise((ok, falla) => con.commit((err) => (err ? falla(err) : ok())));
+                con.release();
+                alTerminar(resultado);
+            } catch (err) {
+                con.rollback(() => {
+                    con.release();
+                    if (err instanceof ErrorNegocio) return res.status(err.status).json({ success: false, message: err.message });
+                    responderErrorBD(res, err, accion);
+                });
+            }
+        });
+    });
 }
 
 // ===================================================================
@@ -256,7 +295,7 @@ const ESTADOS_OBRA = ['Cotizada', 'En Proceso', 'Terminada'];
 
 // Reglas que debe cumplir una obra, según la tabla OBRAS de creacion.sql
 const REGLAS_OBRA = {
-    nombre:       { etiqueta: 'Nombre de la obra', tipo: 'texto', requerido: true, max: 150 },
+    nombre:       { etiqueta: 'Nombre de la obra', tipo: 'texto', requerido: true, min: 5, max: 150 },
     id_cliente:   { etiqueta: 'Cliente', tipo: 'entero', requerido: true },
     direccion:    { etiqueta: 'Dirección', tipo: 'texto', max: 65535 },
     presupuesto:  { etiqueta: 'Presupuesto', tipo: 'decimal' },
@@ -341,19 +380,315 @@ app.get('/api/personal', (req, res) => {
     });
 });
 
-// Entrega la lista de herramientas y dice si están disponibles, ocupadas o dañadas
+// --- HERRAMIENTAS (alta, consulta, cambios y baja) ---
+
+// Estados de una herramienta. 'Prestada' solo se pone y se quita con un préstamo y su devolución.
+const ESTADOS_HERRAMIENTA = ['Disponible', 'Prestada', 'Dañada'];
+
+// Reglas que debe cumplir una herramienta, según la tabla HERRAMIENTAS de creacion.sql
+const REGLAS_HERRAMIENTA = {
+    nombre:       { etiqueta: 'Nombre', tipo: 'texto', requerido: true, max: 150 },
+    numero_serie: { etiqueta: 'Número de serie', tipo: 'texto', max: 50 },
+    estado:       { etiqueta: 'Estado', tipo: 'opcion', requerido: true, opciones: ESTADOS_HERRAMIENTA },
+};
+
+// Consulta base de herramientas: si está prestada, también dice a quién, en qué obra y desde cuándo
+const SELECT_HERRAMIENTAS = `
+    SELECT h.id_herramienta, h.nombre, h.numero_serie, h.estado,
+           p.id_prestamo, p.fecha_prestamo, u.nombre AS prestada_a, o.nombre AS obra
+    FROM HERRAMIENTAS h
+    LEFT JOIN PRESTAMO_HERRAMIENTAS p ON p.id_herramienta = h.id_herramienta AND p.fecha_devolucion IS NULL
+    LEFT JOIN USUARIOS u ON p.id_usuario = u.id_usuario
+    LEFT JOIN OBRAS o ON p.id_obra = o.id_obra
+`;
+
+// Entrega la lista de herramientas y dice si están disponibles, prestadas o dañadas
 app.get('/api/herramientas', (req, res) => {
-    db.query("SELECT id_herramienta, nombre, numero_serie, estado FROM HERRAMIENTAS", (err, results) => {
-        if (err) return res.status(500).json({ success: false });
+    db.query(`${SELECT_HERRAMIENTAS} ORDER BY h.nombre`, (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar las herramientas');
         res.json({ success: true, data: results });
     });
 });
 
+// Entrega los datos de una sola herramienta
+app.get('/api/herramientas/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id de la herramienta no es válido.' });
+    db.query(`${SELECT_HERRAMIENTAS} WHERE h.id_herramienta = ?`, [id], (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar la herramienta');
+        if (results.length === 0) return res.status(404).json({ success: false, message: 'La herramienta no existe.' });
+        res.json({ success: true, data: results[0] });
+    });
+});
+
+// Registra una herramienta nueva (entra como Disponible o Dañada; nunca como Prestada)
+app.post('/api/herramientas', (req, res) => {
+    const v = validarDatos(req.body, REGLAS_HERRAMIENTA);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { nombre, numero_serie, estado } = v.datos;
+    if (estado === 'Prestada') return res.status(400).json({ success: false, message: 'Una herramienta nueva no puede registrarse como Prestada. Regístrala y después haz el préstamo.' });
+    db.query("INSERT INTO HERRAMIENTAS (nombre, numero_serie, estado) VALUES (?, ?, ?)", [nombre, numero_serie, estado], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'guardar la herramienta');
+        res.status(201).json({ success: true, message: 'Herramienta registrada.', data: { id_herramienta: result.insertId } });
+    });
+});
+
+// Cambia los datos de una herramienta. El estado 'Prestada' no se puede poner ni quitar a mano:
+// eso solo lo hacen el préstamo y la devolución, para que el inventario y los préstamos siempre coincidan.
+app.put('/api/herramientas/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id de la herramienta no es válido.' });
+    const v = validarDatos(req.body, REGLAS_HERRAMIENTA);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { nombre, numero_serie, estado } = v.datos;
+
+    transaccion(res, 'actualizar la herramienta', async (q) => {
+        const filas = await q(`SELECT h.estado,
+                                      (SELECT COUNT(*) FROM PRESTAMO_HERRAMIENTAS p WHERE p.id_herramienta = h.id_herramienta AND p.fecha_devolucion IS NULL) AS abiertos
+                               FROM HERRAMIENTAS h WHERE h.id_herramienta = ? FOR UPDATE`, [id]);
+        if (filas.length === 0) throw new ErrorNegocio(404, 'La herramienta no existe.');
+        const prestada = filas[0].abiertos > 0;
+        if (prestada && estado !== 'Prestada') throw new ErrorNegocio(409, 'La herramienta está prestada. Registra su devolución antes de cambiar el estado.');
+        if (!prestada && estado === 'Prestada') throw new ErrorNegocio(400, 'Para marcarla como Prestada registra un préstamo.');
+        await q("UPDATE HERRAMIENTAS SET nombre = ?, numero_serie = ?, estado = ? WHERE id_herramienta = ?", [nombre, numero_serie, estado, id]);
+    }, () => res.json({ success: true, message: 'Herramienta actualizada.' }));
+});
+
+// Borra una herramienta (solo si nunca se ha prestado)
+app.delete('/api/herramientas/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id de la herramienta no es válido.' });
+    db.query("DELETE FROM HERRAMIENTAS WHERE id_herramienta = ?", [id], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'eliminar la herramienta');
+        if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'La herramienta no existe.' });
+        res.json({ success: true, message: 'Herramienta eliminada.' });
+    });
+});
+
+// --- PRÉSTAMOS Y DEVOLUCIONES DE HERRAMIENTAS (siempre dentro de una transacción) ---
+
+// Entrega los últimos 50 préstamos (abiertos primero, luego los más recientes)
+app.get('/api/prestamos', (req, res) => {
+    const query = `
+        SELECT p.id_prestamo, p.id_herramienta, h.nombre AS herramienta, h.numero_serie,
+               p.id_usuario, u.nombre AS trabajador, p.id_obra, o.nombre AS obra,
+               p.fecha_prestamo, p.fecha_devolucion
+        FROM PRESTAMO_HERRAMIENTAS p
+        JOIN HERRAMIENTAS h ON p.id_herramienta = h.id_herramienta
+        LEFT JOIN USUARIOS u ON p.id_usuario = u.id_usuario
+        LEFT JOIN OBRAS o ON p.id_obra = o.id_obra
+        ORDER BY (p.fecha_devolucion IS NULL) DESC, p.fecha_prestamo DESC, p.id_prestamo DESC
+        LIMIT 50
+    `;
+    db.query(query, (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar los préstamos');
+        res.json({ success: true, data: results });
+    });
+});
+
+// Presta una herramienta a un trabajador para una obra.
+// Solo se permite si la herramienta está 'Disponible'; al prestarla cambia a 'Prestada'.
+app.post('/api/prestamos', (req, res) => {
+    const v = validarDatos(req.body, {
+        id_herramienta: { etiqueta: 'Herramienta', tipo: 'entero', requerido: true },
+        id_usuario:     { etiqueta: 'Trabajador', tipo: 'entero', requerido: true },
+        id_obra:        { etiqueta: 'Obra', tipo: 'entero', requerido: true },
+    });
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { id_herramienta, id_usuario, id_obra } = v.datos;
+
+    transaccion(res, 'registrar el préstamo', async (q) => {
+        // FOR UPDATE "aparta" la herramienta: si dos personas la prestan al mismo tiempo, la segunda espera y ya la ve Prestada
+        const herr = await q("SELECT nombre, estado FROM HERRAMIENTAS WHERE id_herramienta = ? FOR UPDATE", [id_herramienta]);
+        if (herr.length === 0) throw new ErrorNegocio(404, 'La herramienta no existe.');
+        if (herr[0].estado !== 'Disponible') throw new ErrorNegocio(409, `No se puede prestar: la herramienta está ${String(herr[0].estado || 'sin estado').toLowerCase()}.`);
+
+        const obra = await q("SELECT estado FROM OBRAS WHERE id_obra = ?", [id_obra]);
+        if (obra.length === 0) throw new ErrorNegocio(400, 'La obra seleccionada no existe.');
+        if (obra[0].estado === 'Terminada') throw new ErrorNegocio(400, 'No se puede prestar para una obra terminada.');
+
+        const usuario = await q("SELECT id_usuario FROM USUARIOS WHERE id_usuario = ?", [id_usuario]);
+        if (usuario.length === 0) throw new ErrorNegocio(400, 'El trabajador seleccionado no existe.');
+
+        const r = await q(`INSERT INTO PRESTAMO_HERRAMIENTAS (id_herramienta, id_obra, id_usuario, fecha_prestamo, fecha_devolucion)
+                           VALUES (?, ?, ?, CURDATE(), NULL)`, [id_herramienta, id_obra, id_usuario]);
+        await q("UPDATE HERRAMIENTAS SET estado = 'Prestada' WHERE id_herramienta = ?", [id_herramienta]);
+        return r.insertId;
+    }, (idPrestamo) => res.status(201).json({ success: true, message: 'Préstamo registrado.', data: { id_prestamo: idPrestamo } }));
+});
+
+// Registra la devolución: pone la fecha de hoy en el préstamo y regresa la herramienta a 'Disponible'
+app.put('/api/prestamos/:id/devolver', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del préstamo no es válido.' });
+
+    transaccion(res, 'registrar la devolución', async (q) => {
+        const prest = await q("SELECT id_herramienta, fecha_devolucion FROM PRESTAMO_HERRAMIENTAS WHERE id_prestamo = ? FOR UPDATE", [id]);
+        if (prest.length === 0) throw new ErrorNegocio(404, 'El préstamo no existe.');
+        if (prest[0].fecha_devolucion) throw new ErrorNegocio(409, `Este préstamo ya se devolvió el ${prest[0].fecha_devolucion}.`);
+        await q("UPDATE PRESTAMO_HERRAMIENTAS SET fecha_devolucion = CURDATE() WHERE id_prestamo = ?", [id]);
+        await q("UPDATE HERRAMIENTAS SET estado = 'Disponible' WHERE id_herramienta = ?", [prest[0].id_herramienta]);
+    }, () => res.json({ success: true, message: 'Devolución registrada.' }));
+});
+
+// --- VEHÍCULOS (alta, consulta, cambios y baja) ---
+
+// Estados de un vehículo (los mismos que ya pinta el dashboard)
+const ESTADOS_VEHICULO = ['Disponible', 'En uso', 'En taller'];
+
+// Reglas que debe cumplir un vehículo, según la tabla VEHICULOS de creacion.sql
+const REGLAS_VEHICULO = {
+    placas: { etiqueta: 'Placas', tipo: 'texto', requerido: true, max: 20 },
+    modelo: { etiqueta: 'Modelo', tipo: 'texto', max: 100 },
+    estado: { etiqueta: 'Estado', tipo: 'opcion', requerido: true, opciones: ESTADOS_VEHICULO },
+};
+
+// Revisa los datos de un vehículo y deja las placas en mayúsculas
+function validarVehiculo(body) {
+    const v = validarDatos(body, REGLAS_VEHICULO);
+    if (v.error) return v;
+    v.datos.placas = v.datos.placas.toUpperCase();
+    if (!/^[A-Z0-9-]+$/.test(v.datos.placas)) return { error: 'Las placas solo pueden llevar letras, números y guiones.' };
+    return v;
+}
+
+// Revisa que no exista otro vehículo con las mismas placas (la tabla no lo impide por sí sola)
+function placasRepetidas(placas, idActual, alTerminar) {
+    db.query("SELECT id_vehiculo FROM VEHICULOS WHERE placas = ? AND id_vehiculo <> ?", [placas, idActual || 0], (err, filas) => {
+        alTerminar(err, !err && filas.length > 0);
+    });
+}
+
 // Entrega la lista de camionetas/autos y su estado actual
 app.get('/api/vehiculos', (req, res) => {
-    db.query("SELECT id_vehiculo, placas, modelo, estado FROM VEHICULOS", (err, results) => {
-        if (err) return res.status(500).json({ success: false });
+    db.query("SELECT id_vehiculo, placas, modelo, estado FROM VEHICULOS ORDER BY placas", (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar los vehículos');
         res.json({ success: true, data: results });
+    });
+});
+
+// Entrega los datos de un solo vehículo
+app.get('/api/vehiculos/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del vehículo no es válido.' });
+    db.query("SELECT id_vehiculo, placas, modelo, estado FROM VEHICULOS WHERE id_vehiculo = ?", [id], (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar el vehículo');
+        if (results.length === 0) return res.status(404).json({ success: false, message: 'El vehículo no existe.' });
+        res.json({ success: true, data: results[0] });
+    });
+});
+
+// Registra un vehículo nuevo
+app.post('/api/vehiculos', (req, res) => {
+    const v = validarVehiculo(req.body);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { placas, modelo, estado } = v.datos;
+    placasRepetidas(placas, null, (errRep, repetidas) => {
+        if (errRep) return responderErrorBD(res, errRep, 'guardar el vehículo');
+        if (repetidas) return res.status(409).json({ success: false, message: `Ya existe un vehículo con las placas ${placas}.` });
+        db.query("INSERT INTO VEHICULOS (placas, modelo, estado) VALUES (?, ?, ?)", [placas, modelo, estado], (err, result) => {
+            if (err) return responderErrorBD(res, err, 'guardar el vehículo');
+            res.status(201).json({ success: true, message: 'Vehículo registrado.', data: { id_vehiculo: result.insertId } });
+        });
+    });
+});
+
+// Cambia los datos de un vehículo
+app.put('/api/vehiculos/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del vehículo no es válido.' });
+    const v = validarVehiculo(req.body);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { placas, modelo, estado } = v.datos;
+    placasRepetidas(placas, id, (errRep, repetidas) => {
+        if (errRep) return responderErrorBD(res, errRep, 'actualizar el vehículo');
+        if (repetidas) return res.status(409).json({ success: false, message: `Ya existe otro vehículo con las placas ${placas}.` });
+        db.query("UPDATE VEHICULOS SET placas = ?, modelo = ?, estado = ? WHERE id_vehiculo = ?", [placas, modelo, estado, id], (err, result) => {
+            if (err) return responderErrorBD(res, err, 'actualizar el vehículo');
+            if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'El vehículo no existe.' });
+            res.json({ success: true, message: 'Vehículo actualizado.' });
+        });
+    });
+});
+
+// Borra un vehículo (solo si nunca se ha asignado)
+app.delete('/api/vehiculos/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del vehículo no es válido.' });
+    db.query("DELETE FROM VEHICULOS WHERE id_vehiculo = ?", [id], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'eliminar el vehículo');
+        if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'El vehículo no existe.' });
+        res.json({ success: true, message: 'Vehículo eliminado.' });
+    });
+});
+
+// --- ASIGNACIÓN DE VEHÍCULOS (quién maneja qué vehículo, a qué obra y qué día) ---
+
+// Entrega las asignaciones de un día (?fecha=AAAA-MM-DD; si no se indica, las de hoy)
+app.get('/api/asignaciones-vehiculo', (req, res) => {
+    const v = validarDatos({ fecha: req.query.fecha || fechaLocalHoy() }, { fecha: { etiqueta: 'Fecha', tipo: 'fecha', requerido: true } });
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const query = `
+        SELECT av.id_asig_vehiculo, av.fecha, av.id_vehiculo, ve.placas, ve.modelo,
+               av.id_usuario, u.nombre AS trabajador, av.id_obra, o.nombre AS obra
+        FROM ASIGNACION_VEHICULOS av
+        JOIN VEHICULOS ve ON av.id_vehiculo = ve.id_vehiculo
+        LEFT JOIN USUARIOS u ON av.id_usuario = u.id_usuario
+        LEFT JOIN OBRAS o ON av.id_obra = o.id_obra
+        WHERE av.fecha = ?
+        ORDER BY ve.placas
+    `;
+    db.query(query, [v.datos.fecha], (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar las asignaciones');
+        res.json({ success: true, data: results });
+    });
+});
+
+// Asigna un vehículo a un trabajador para una obra en una fecha.
+// Reglas: el vehículo no puede estar en taller ni asignado ese mismo día, el trabajador debe saber manejar
+// y no puede tener otro vehículo ese día, y la obra no puede estar terminada.
+app.post('/api/asignaciones-vehiculo', (req, res) => {
+    const v = validarDatos(req.body, {
+        id_vehiculo: { etiqueta: 'Vehículo', tipo: 'entero', requerido: true },
+        id_usuario:  { etiqueta: 'Trabajador', tipo: 'entero', requerido: true },
+        id_obra:     { etiqueta: 'Obra', tipo: 'entero', requerido: true },
+        fecha:       { etiqueta: 'Fecha', tipo: 'fecha', requerido: true },
+    });
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { id_vehiculo, id_usuario, id_obra, fecha } = v.datos;
+
+    transaccion(res, 'asignar el vehículo', async (q) => {
+        const veh = await q("SELECT placas, estado FROM VEHICULOS WHERE id_vehiculo = ? FOR UPDATE", [id_vehiculo]);
+        if (veh.length === 0) throw new ErrorNegocio(400, 'El vehículo seleccionado no existe.');
+        if (veh[0].estado === 'En taller') throw new ErrorNegocio(409, `El vehículo ${veh[0].placas} está en taller y no se puede asignar.`);
+
+        const usr = await q("SELECT nombre, sabe_manejar FROM USUARIOS WHERE id_usuario = ?", [id_usuario]);
+        if (usr.length === 0) throw new ErrorNegocio(400, 'El trabajador seleccionado no existe.');
+        if (!usr[0].sabe_manejar) throw new ErrorNegocio(400, `${usr[0].nombre} no está registrado como conductor (no sabe manejar).`);
+
+        const obra = await q("SELECT estado FROM OBRAS WHERE id_obra = ?", [id_obra]);
+        if (obra.length === 0) throw new ErrorNegocio(400, 'La obra seleccionada no existe.');
+        if (obra[0].estado === 'Terminada') throw new ErrorNegocio(400, 'No se puede asignar un vehículo a una obra terminada.');
+
+        const ocupado = await q("SELECT id_asig_vehiculo FROM ASIGNACION_VEHICULOS WHERE id_vehiculo = ? AND fecha = ?", [id_vehiculo, fecha]);
+        if (ocupado.length > 0) throw new ErrorNegocio(409, `El vehículo ${veh[0].placas} ya está asignado ese día.`);
+        const conVehiculo = await q("SELECT id_asig_vehiculo FROM ASIGNACION_VEHICULOS WHERE id_usuario = ? AND fecha = ?", [id_usuario, fecha]);
+        if (conVehiculo.length > 0) throw new ErrorNegocio(409, `${usr[0].nombre} ya tiene un vehículo asignado ese día.`);
+
+        const r = await q("INSERT INTO ASIGNACION_VEHICULOS (id_vehiculo, id_usuario, id_obra, fecha) VALUES (?, ?, ?, ?)",
+            [id_vehiculo, id_usuario, id_obra, fecha]);
+        return r.insertId;
+    }, (idAsig) => res.status(201).json({ success: true, message: 'Vehículo asignado.', data: { id_asig_vehiculo: idAsig } }));
+});
+
+// Quita una asignación de vehículo (por ejemplo, si se capturó por error)
+app.delete('/api/asignaciones-vehiculo/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id de la asignación no es válido.' });
+    db.query("DELETE FROM ASIGNACION_VEHICULOS WHERE id_asig_vehiculo = ?", [id], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'quitar la asignación');
+        if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'La asignación no existe.' });
+        res.json({ success: true, message: 'Asignación eliminada.' });
     });
 });
 
@@ -472,7 +807,7 @@ app.get('/api/personal/resumen', (req, res) => {
 // Muestra qué herramientas están prestadas actualmente, quién las tiene y en qué obra
 app.get('/api/prestamos/abiertos', (req, res) => {
     const query = `
-        SELECT h.nombre AS herramienta, u.nombre AS trabajador, o.nombre AS obra, p.fecha_prestamo
+        SELECT p.id_prestamo, h.nombre AS herramienta, u.nombre AS trabajador, o.nombre AS obra, p.fecha_prestamo
         FROM PRESTAMO_HERRAMIENTAS p
         JOIN HERRAMIENTAS h ON p.id_herramienta = h.id_herramienta
         JOIN USUARIOS u ON p.id_usuario = u.id_usuario

@@ -180,10 +180,72 @@ export async function herramientas() {
   return r.ok ? { ...r, data: r.data.data || [] } : r;
 }
 
+// Registra una herramienta nueva
+export async function crearHerramienta(datos) {
+  return solicitar('/api/herramientas', { metodo: 'POST', cuerpo: datos });
+}
+
+// Guarda los cambios de una herramienta (el estado 'Prestada' solo lo cambian préstamo y devolución)
+export async function actualizarHerramienta(id, datos) {
+  return solicitar(`/api/herramientas/${encodeURIComponent(id)}`, { metodo: 'PUT', cuerpo: datos });
+}
+
+// Borra una herramienta (el servidor lo impide si ya tiene préstamos)
+export async function eliminarHerramienta(id) {
+  return solicitar(`/api/herramientas/${encodeURIComponent(id)}`, { metodo: 'DELETE' });
+}
+
+// Trae los últimos préstamos de herramientas (abiertos primero)
+export async function prestamos() {
+  const r = await solicitar('/api/prestamos');
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
+}
+
+// Presta una herramienta disponible a un trabajador para una obra
+export async function prestarHerramienta({ id_herramienta, id_usuario, id_obra }) {
+  return solicitar('/api/prestamos', { metodo: 'POST', cuerpo: { id_herramienta, id_usuario, id_obra } });
+}
+
+// Registra la devolución de un préstamo (la herramienta vuelve a Disponible)
+export async function devolverPrestamo(idPrestamo) {
+  return solicitar(`/api/prestamos/${encodeURIComponent(idPrestamo)}/devolver`, { metodo: 'PUT' });
+}
+
 // Trae la lista de vehículos y su estado
 export async function vehiculos() {
   const r = await solicitar('/api/vehiculos');
   return r.ok ? { ...r, data: r.data.data || [] } : r;
+}
+
+// Registra un vehículo nuevo
+export async function crearVehiculo(datos) {
+  return solicitar('/api/vehiculos', { metodo: 'POST', cuerpo: datos });
+}
+
+// Guarda los cambios de un vehículo
+export async function actualizarVehiculo(id, datos) {
+  return solicitar(`/api/vehiculos/${encodeURIComponent(id)}`, { metodo: 'PUT', cuerpo: datos });
+}
+
+// Borra un vehículo (el servidor lo impide si ya tiene asignaciones)
+export async function eliminarVehiculo(id) {
+  return solicitar(`/api/vehiculos/${encodeURIComponent(id)}`, { metodo: 'DELETE' });
+}
+
+// Trae las asignaciones de vehículo de un día (fecha "AAAA-MM-DD")
+export async function asignacionesVehiculo(fecha) {
+  const r = await solicitar(`/api/asignaciones-vehiculo?fecha=${encodeURIComponent(fecha)}`);
+  return r.ok ? { ...r, data: r.data.data || [] } : r;
+}
+
+// Asigna un vehículo a un trabajador para una obra en una fecha
+export async function asignarVehiculo({ id_vehiculo, id_usuario, id_obra, fecha }) {
+  return solicitar('/api/asignaciones-vehiculo', { metodo: 'POST', cuerpo: { id_vehiculo, id_usuario, id_obra, fecha } });
+}
+
+// Quita una asignación de vehículo
+export async function quitarAsignacionVehiculo(id) {
+  return solicitar(`/api/asignaciones-vehiculo/${encodeURIComponent(id)}`, { metodo: 'DELETE' });
 }
 
 // Consulta el gasto de materiales del mes

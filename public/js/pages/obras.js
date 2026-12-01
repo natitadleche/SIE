@@ -325,7 +325,7 @@ async function guardarObra(e) {
   const presupuesto = presTexto === '' ? null : Number(presTexto);
 
   const errores = {
-    'obra-nombre': !nombre ? 'Escribe el nombre de la obra.' : nombre.length < 5 ? 'El nombre es demasiado corto.' : '',
+    'obra-nombre': !nombre ? 'Escribe el nombre de la obra.' : nombre.length < 5 ? 'El nombre debe tener al menos 5 caracteres.' : '',
     'obra-cliente': !idCliente ? 'Selecciona un cliente.' : '',
     // DECIMAL(10,2) admite hasta 99,999,999.99
     'obra-presupuesto': presupuesto !== null && (!isFinite(presupuesto) || presupuesto < 0 || presupuesto > 99999999.99)
