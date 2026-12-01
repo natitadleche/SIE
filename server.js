@@ -162,24 +162,174 @@ app.get('/api/trabajador/asignaciones', (req, res) => {
 
 // --- LISTAS DE INFORMACIÓN GENERAL ---
 
-// Entrega la lista completa de clientes
+// --- CLIENTES (alta, consulta, cambios y baja) ---
+
+// Reglas que debe cumplir un cliente, según la tabla CLIENTES de creacion.sql
+const REGLAS_CLIENTE = {
+    nombre:         { etiqueta: 'Nombre o razón social', tipo: 'texto', requerido: true, max: 150 },
+    telefono:       { etiqueta: 'Teléfono', tipo: 'texto', max: 20 },
+    rfc:            { etiqueta: 'RFC', tipo: 'texto', max: 15 },
+    giro_comercial: { etiqueta: 'Giro comercial', tipo: 'texto', max: 100 },
+};
+
+// Consulta base de clientes: incluye cuántas obras tiene cada uno
+const SELECT_CLIENTES = `
+    SELECT c.id_cliente, c.nombre, c.telefono, c.rfc, c.giro_comercial,
+           (SELECT COUNT(*) FROM OBRAS o WHERE o.id_cliente = c.id_cliente) AS total_obras
+    FROM CLIENTES c
+`;
+
+// Revisa los datos de un cliente y deja el RFC en mayúsculas
+function validarCliente(body) {
+    const v = validarDatos(body, REGLAS_CLIENTE);
+    if (v.error) return v;
+    if (v.datos.rfc) {
+        v.datos.rfc = v.datos.rfc.toUpperCase();
+        // RFC mexicano: 3 o 4 letras, 6 números de fecha y 3 caracteres de homoclave
+        if (!/^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(v.datos.rfc)) return { error: 'El RFC no tiene un formato válido (ejemplo: ABC123456XY1).' };
+    }
+    if (v.datos.telefono && !/^[0-9 +()-]+$/.test(v.datos.telefono)) return { error: 'El teléfono solo puede llevar números, espacios y los signos + ( ) -.' };
+    return v;
+}
+
+// Entrega la lista completa de clientes, ordenada por nombre
 app.get('/api/clientes', (req, res) => {
-    db.query("SELECT id_cliente, nombre, rfc FROM CLIENTES", (err, results) => {
-        if (err) return res.status(500).json({ success: false });
+    db.query(`${SELECT_CLIENTES} ORDER BY c.nombre`, (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar los clientes');
         res.json({ success: true, data: results });
     });
 });
 
+// Entrega los datos de un solo cliente
+app.get('/api/clientes/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del cliente no es válido.' });
+    db.query(`${SELECT_CLIENTES} WHERE c.id_cliente = ?`, [id], (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar el cliente');
+        if (results.length === 0) return res.status(404).json({ success: false, message: 'El cliente no existe.' });
+        res.json({ success: true, data: results[0] });
+    });
+});
+
+// Guarda un cliente nuevo
+app.post('/api/clientes', (req, res) => {
+    const v = validarCliente(req.body);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { nombre, telefono, rfc, giro_comercial } = v.datos;
+    const query = "INSERT INTO CLIENTES (nombre, telefono, rfc, giro_comercial) VALUES (?, ?, ?, ?)";
+    db.query(query, [nombre, telefono, rfc, giro_comercial], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'guardar el cliente');
+        res.status(201).json({ success: true, message: 'Cliente registrado.', data: { id_cliente: result.insertId } });
+    });
+});
+
+// Cambia los datos de un cliente que ya existe
+app.put('/api/clientes/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del cliente no es válido.' });
+    const v = validarCliente(req.body);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { nombre, telefono, rfc, giro_comercial } = v.datos;
+    const query = "UPDATE CLIENTES SET nombre = ?, telefono = ?, rfc = ?, giro_comercial = ? WHERE id_cliente = ?";
+    db.query(query, [nombre, telefono, rfc, giro_comercial, id], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'actualizar el cliente');
+        if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'El cliente no existe.' });
+        res.json({ success: true, message: 'Cliente actualizado.' });
+    });
+});
+
+// Borra un cliente (solo si no tiene obras registradas)
+app.delete('/api/clientes/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id del cliente no es válido.' });
+    db.query("DELETE FROM CLIENTES WHERE id_cliente = ?", [id], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'eliminar el cliente');
+        if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'El cliente no existe.' });
+        res.json({ success: true, message: 'Cliente eliminado.' });
+    });
+});
+
+// --- OBRAS (alta, consulta, cambios, cierre y baja) ---
+
+// Estados que puede tener una obra. Para cerrar una obra se cambia su estado a 'Terminada'.
+const ESTADOS_OBRA = ['Cotizada', 'En Proceso', 'Terminada'];
+
+// Reglas que debe cumplir una obra, según la tabla OBRAS de creacion.sql
+const REGLAS_OBRA = {
+    nombre:       { etiqueta: 'Nombre de la obra', tipo: 'texto', requerido: true, max: 150 },
+    id_cliente:   { etiqueta: 'Cliente', tipo: 'entero', requerido: true },
+    direccion:    { etiqueta: 'Dirección', tipo: 'texto', max: 65535 },
+    presupuesto:  { etiqueta: 'Presupuesto', tipo: 'decimal' },
+    fecha_inicio: { etiqueta: 'Fecha de inicio', tipo: 'fecha' },
+    estado:       { etiqueta: 'Estado', tipo: 'opcion', requerido: true, opciones: ESTADOS_OBRA },
+};
+
+// Consulta base de obras: el nombre del cliente, cuántas personas distintas han sido asignadas
+// y cuántos registros de material tiene cada obra
+const SELECT_OBRAS = `
+    SELECT o.id_obra, o.nombre, o.direccion, o.presupuesto, o.fecha_inicio, o.estado, o.id_cliente,
+           c.nombre AS cliente,
+           (SELECT COUNT(DISTINCT ao.id_usuario) FROM ASIGNACION_OBRAS ao WHERE ao.id_obra = o.id_obra) AS personal_asignado,
+           (SELECT COUNT(*) FROM USO_MATERIALES um WHERE um.id_obra = o.id_obra) AS materiales_registrados
+    FROM OBRAS o
+    LEFT JOIN CLIENTES c ON o.id_cliente = c.id_cliente
+`;
+
 // Entrega la lista de obras junto con el nombre del cliente dueño de cada obra
 app.get('/api/obras', (req, res) => {
-    const query = `
-        SELECT o.*, c.nombre AS cliente 
-        FROM OBRAS o 
-        LEFT JOIN CLIENTES c ON o.id_cliente = c.id_cliente
-    `;
-    db.query(query, (err, results) => {
-        if (err) return res.status(500).json({ success: false });
+    db.query(`${SELECT_OBRAS} ORDER BY o.id_obra DESC`, (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar las obras');
         res.json({ success: true, data: results });
+    });
+});
+
+// Entrega los datos de una sola obra
+app.get('/api/obras/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id de la obra no es válido.' });
+    db.query(`${SELECT_OBRAS} WHERE o.id_obra = ?`, [id], (err, results) => {
+        if (err) return responderErrorBD(res, err, 'consultar la obra');
+        if (results.length === 0) return res.status(404).json({ success: false, message: 'La obra no existe.' });
+        res.json({ success: true, data: results[0] });
+    });
+});
+
+// Guarda una obra nueva
+app.post('/api/obras', (req, res) => {
+    const v = validarDatos(req.body, REGLAS_OBRA);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { nombre, direccion, presupuesto, fecha_inicio, estado, id_cliente } = v.datos;
+    const query = "INSERT INTO OBRAS (nombre, direccion, presupuesto, fecha_inicio, estado, id_cliente) VALUES (?, ?, ?, ?, ?, ?)";
+    db.query(query, [nombre, direccion, presupuesto, fecha_inicio, estado, id_cliente], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'guardar la obra');
+        res.status(201).json({ success: true, message: 'Obra registrada.', data: { id_obra: result.insertId } });
+    });
+});
+
+// Cambia los datos de una obra que ya existe (también sirve para cerrarla con estado 'Terminada')
+app.put('/api/obras/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id de la obra no es válido.' });
+    const v = validarDatos(req.body, REGLAS_OBRA);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { nombre, direccion, presupuesto, fecha_inicio, estado, id_cliente } = v.datos;
+    const query = `UPDATE OBRAS SET nombre = ?, direccion = ?, presupuesto = ?, fecha_inicio = ?, estado = ?, id_cliente = ?
+                   WHERE id_obra = ?`;
+    db.query(query, [nombre, direccion, presupuesto, fecha_inicio, estado, id_cliente, id], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'actualizar la obra');
+        if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'La obra no existe.' });
+        res.json({ success: true, message: 'Obra actualizada.' });
+    });
+});
+
+// Borra una obra (solo si no tiene personal, préstamos, materiales, vehículos ni bitácoras registrados)
+app.delete('/api/obras/:id', (req, res) => {
+    const id = leerId(req);
+    if (!id) return res.status(400).json({ success: false, message: 'El id de la obra no es válido.' });
+    db.query("DELETE FROM OBRAS WHERE id_obra = ?", [id], (err, result) => {
+        if (err) return responderErrorBD(res, err, 'eliminar la obra');
+        if (result.affectedRows === 0) return res.status(404).json({ success: false, message: 'La obra no existe.' });
+        res.json({ success: true, message: 'Obra eliminada.' });
     });
 });
 
@@ -347,9 +497,20 @@ app.get('/api/actividad-reciente', (req, res) => {
     res.json({ success: true, data: [] });
 });
 
-// Espacio reservado para guardar una obra nueva cuando esté listo su formulario
-app.post('/api/obras', (req, res) => {
-    res.json({ success: true, message: "Funcionalidad de crear obra habilitada en API" });
+// --- RESPUESTAS PARA PETICIONES QUE NO SE PUEDEN ATENDER ---
+
+// Si piden una dirección de la API que no existe, responde 404 con el mismo formato que el resto
+app.use('/api', (req, res) => {
+    res.status(404).json({ success: false, message: 'La ruta solicitada no existe.' });
+});
+
+// Si el formulario llega con un formato que no se puede leer (JSON mal escrito), responde 400 en lugar de una página de error
+app.use((err, req, res, next) => {
+    if (err.type === 'entity.parse.failed') {
+        return res.status(400).json({ success: false, message: 'Los datos enviados no tienen un formato válido.' });
+    }
+    console.error('Error inesperado:', err);
+    res.status(500).json({ success: false, message: 'Error interno del servidor.' });
 });
 
 // ===================================================================

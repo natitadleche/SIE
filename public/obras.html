@@ -77,9 +77,9 @@
     <div role="dialog" aria-modal="true" aria-labelledby="modal-titulo" class="w-full sm:max-w-2xl max-h-[92vh] flex flex-col bg-surface-container-lowest rounded-t-xl sm:rounded-lg shadow-elev-4">
       <div class="p-space-lg border-b border-linea flex items-start gap-space-sm">
         <div class="flex-1">
-          <p class="text-label-sm uppercase text-secondary tracking-wider">Nueva obra</p>
+          <p id="modal-etiqueta" class="text-label-sm uppercase text-secondary tracking-wider">Nueva obra</p>
           <h2 id="modal-titulo" class="text-headline-md text-on-surface">Alta de nueva obra</h2>
-          <p class="text-body-sm text-on-surface-variant">Campos de la tabla OBRAS. Los marcados con * son obligatorios.</p>
+          <p class="text-body-sm text-on-surface-variant">Los campos marcados con * son obligatorios. ¿Falta el cliente? Regístralo en <a href="clientes.html" class="underline text-primary-container">Clientes</a>.</p>
         </div>
         <button type="button" data-cerrar-modal class="w-10 h-10 inline-flex items-center justify-center rounded text-on-surface-variant hover:bg-surface-container" aria-label="Cerrar">
           <span class="material-symbols-outlined">close</span>
@@ -126,7 +126,7 @@
       </form>
       <div class="p-space-lg border-t border-linea flex flex-col-reverse sm:flex-row sm:justify-end gap-space-sm">
         <button type="button" data-cerrar-modal class="h-12 md:h-10 px-space-lg rounded border border-slate-300 bg-white hover:bg-slate-50 text-primary-container text-label-md">Cancelar</button>
-        <button type="submit" form="form-obra" class="h-12 md:h-10 px-space-lg rounded bg-primary-container hover:bg-nav text-white text-label-md inline-flex items-center justify-center gap-space-xs">
+        <button type="submit" id="btn-guardar-obra" form="form-obra" class="h-12 md:h-10 px-space-lg rounded bg-primary-container hover:bg-nav text-white text-label-md inline-flex items-center justify-center gap-space-xs disabled:opacity-60">
           <span class="material-symbols-outlined text-[20px]">save</span>Guardar obra
         </button>
       </div>

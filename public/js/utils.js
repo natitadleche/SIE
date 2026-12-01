@@ -232,6 +232,50 @@ export function mostrarAviso(mensaje, tono = 'info') {
   setTimeout(() => aviso.remove(), 5000); // Borra el aviso después de 5 segundos
 }
 
+// Muestra una ventana para confirmar una acción delicada (por ejemplo, eliminar un registro).
+// Regresa una promesa que vale true si el usuario confirma y false si cancela, toca el fondo o presiona Escape.
+export function confirmar({ titulo = '¿Confirmar acción?', mensaje = '', textoBoton = 'Eliminar', tono = 'peligro' } = {}) {
+  return new Promise((resolver) => {
+    const focoPrevio = document.activeElement;
+    const colorBoton = tono === 'peligro' ? 'bg-peligro hover:brightness-95' : 'bg-primary-container hover:bg-nav';
+    const caja = document.createElement('div');
+    caja.className = 'fixed inset-0 z-[80] flex items-end sm:items-center justify-center p-0 sm:p-space-lg bg-[rgba(15,37,55,0.5)] backdrop-blur-[4px]';
+    caja.innerHTML = String(html`<div role="alertdialog" aria-modal="true" aria-labelledby="sie-confirmar-titulo" aria-describedby="sie-confirmar-mensaje"
+        class="w-full sm:max-w-md bg-surface-container-lowest rounded-t-xl sm:rounded-lg shadow-elev-4">
+      <div class="p-space-lg flex items-start gap-space-md">
+        <span class="w-10 h-10 shrink-0 rounded-full inline-flex items-center justify-center ${tono === 'peligro' ? 'bg-peligro-tinte text-peligro-texto' : 'bg-info-tinte text-info-texto'}">
+          <span class="material-symbols-outlined">${tono === 'peligro' ? 'delete' : 'help'}</span></span>
+        <div class="flex-1 min-w-0">
+          <h2 id="sie-confirmar-titulo" class="text-title-lg text-on-surface">${titulo}</h2>
+          <p id="sie-confirmar-mensaje" class="mt-1 text-body-md text-on-surface-variant">${mensaje}</p>
+        </div>
+      </div>
+      <div class="p-space-lg pt-0 flex flex-col-reverse sm:flex-row sm:justify-end gap-space-sm">
+        <button type="button" data-respuesta="no" class="h-12 md:h-10 px-space-lg rounded border border-slate-300 bg-white hover:bg-slate-50 text-primary-container text-label-md">Cancelar</button>
+        <button type="button" data-respuesta="si" class="h-12 md:h-10 px-space-lg rounded ${colorBoton} text-white text-label-md">${textoBoton}</button>
+      </div>
+    </div>`);
+
+    // Cierra la ventana, regresa el foco a donde estaba y entrega la respuesta
+    const cerrar = (respuesta) => {
+      document.removeEventListener('keydown', alTeclear, true);
+      caja.remove();
+      focoPrevio?.focus?.();
+      resolver(respuesta);
+    };
+    const alTeclear = (e) => { if (e.key === 'Escape') { e.stopPropagation(); cerrar(false); } };
+
+    caja.addEventListener('click', (e) => {
+      if (e.target === caja) return cerrar(false);
+      const b = e.target.closest('[data-respuesta]');
+      if (b) cerrar(b.dataset.respuesta === 'si');
+    });
+    document.addEventListener('keydown', alTeclear, true);
+    document.body.appendChild(caja);
+    caja.querySelector('[data-respuesta="no"]').focus(); // Por seguridad, el foco empieza en "Cancelar"
+  });
+}
+
 // Convierte un número normal en formato de dinero mexicano (ejemplo: 485000 -> "$485,000 MXN")
 export function formatoMXN(valor) {
   const n = Number(valor);

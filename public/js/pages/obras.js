@@ -1,8 +1,9 @@
 /*
  * Obras e Instalaciones (obras.html) — solo JefeAdmin / Admin.
- *  - Listado, KPI, filtros y expediente: mock.js (no existe GET /api/obras).
- *  - Alta de nueva obra: se valida en el cliente; NO se envía (pendiente de
- *    POST /api/obras con INSERT INTO OBRAS).
+ *  - Listado, KPI, filtros y expediente con datos reales de GET /api/obras.
+ *  - Alta y edición en el mismo formulario (POST / PUT /api/obras).
+ *  - Cerrar obra = cambiar su estado a 'Terminada' (PUT /api/obras/:id).
+ *  - Eliminar pide confirmación; si la obra tiene historial el servidor responde 409 y se muestra el motivo.
  * Solo se muestran campos que existen en la tabla OBRAS (más el nombre del
  * cliente y conteos derivados de ASIGNACION_OBRAS / USO_MATERIALES).
  */
@@ -10,7 +11,7 @@ import { montarLayout } from '../layout.js';
 import * as api from '../api.js';
 import {
   html, pintar, badge, badgeEstadoObra, chipDemo, estadoCarga, estadoVacio, estadoError, alReintentar, mostrarAviso,
-  aFecha, claveDia, formatoFechaCorta, formatoMXN,
+  aFecha, claveDia, formatoFechaCorta, formatoMXN, confirmar,
 } from '../utils.js';
 
 const sesion = montarLayout('obras', 'Obras e Instalaciones');
@@ -20,7 +21,8 @@ const ESTADOS = ['Cotizada', 'En Proceso', 'Terminada'];
 // Color del borde superior de cada tarjeta según el estado (DESIGN.md).
 const BORDE_ESTADO = { 'En Proceso': 'border-t-aviso', Terminada: 'border-t-ok', Cotizada: 'border-t-info' };
 
-const estado = { obras: [], clientes: [], esMock: false, vista: 'tarjetas', buscar: '', fEstado: '', fCliente: '' };
+// editando: id de la obra que se está modificando en el formulario (null = obra nueva)
+const estado = { obras: [], clientes: [], esMock: false, vista: 'tarjetas', buscar: '', fEstado: '', fCliente: '', editando: null };
 
 const codigo = (o) => `OB-${String(o.id_obra).padStart(3, '0')}`;
 const esFutura = (fecha) => aFecha(fecha) > aFecha(claveDia());
@@ -119,15 +121,24 @@ function tarjeta(o) {
       <span class="inline-flex items-center gap-1"><span class="material-symbols-outlined text-[18px]">groups</span>${o.personal_asignado || 0} personas asignadas</span>
       <span class="inline-flex items-center gap-1"><span class="material-symbols-outlined text-[18px]">inventory_2</span>${o.materiales_registrados || 0} registros de material</span>
     </div>
-    <button type="button" data-expediente="${o.id_obra}" class="mt-auto h-12 md:h-10 inline-flex items-center justify-center gap-space-xs rounded bg-surface-container-low hover:bg-surface-container border border-linea text-primary-container text-label-md">
-      <span class="material-symbols-outlined text-[20px]">folder_open</span>Ver expediente
-    </button>
+    <div class="mt-auto flex gap-space-xs">
+      <button type="button" data-expediente="${o.id_obra}" class="flex-1 h-12 md:h-10 inline-flex items-center justify-center gap-space-xs rounded bg-surface-container-low hover:bg-surface-container border border-linea text-primary-container text-label-md">
+        <span class="material-symbols-outlined text-[20px]">folder_open</span>Ver expediente
+      </button>
+      ${botonesAccion(o)}
+    </div>
   </article>`;
+}
+
+// Botones pequeños de "Editar" y "Eliminar" que se repiten en tarjetas y tabla
+function botonesAccion(o) {
+  return html`<button type="button" data-editar="${o.id_obra}" class="w-12 h-12 md:w-10 md:h-10 shrink-0 inline-flex items-center justify-center rounded border border-linea text-primary-container hover:bg-surface-container" aria-label="Editar ${o.nombre}" title="Editar"><span class="material-symbols-outlined">edit</span></button>
+    <button type="button" data-eliminar="${o.id_obra}" class="w-12 h-12 md:w-10 md:h-10 shrink-0 inline-flex items-center justify-center rounded border border-linea text-peligro-texto hover:bg-peligro-tinte" aria-label="Eliminar ${o.nombre}" title="Eliminar"><span class="material-symbols-outlined">delete</span></button>`;
 }
 
 function tabla(lista) {
   return html`<div class="bg-surface-container-lowest border border-linea rounded-lg shadow-elev-1 overflow-x-auto">
-    <table class="tabla-sie w-full min-w-[820px] text-left">
+    <table class="tabla-sie w-full min-w-[920px] text-left">
       <thead class="bg-slate-50 border-b-2 border-linea"><tr class="text-label-sm uppercase text-archivo-texto">
         <th scope="col" class="px-space-lg py-space-sm">Código</th>
         <th scope="col" class="px-space-md py-space-sm">Obra</th>
@@ -146,7 +157,7 @@ function tabla(lista) {
         <td class="px-space-md py-space-sm text-tabular-code text-right whitespace-nowrap">${o.presupuesto != null ? formatoMXN(o.presupuesto) : '—'}</td>
         <td class="px-space-md py-space-sm text-body-md whitespace-nowrap">${formatoFechaCorta(o.fecha_inicio)}</td>
         <td class="px-space-md py-space-sm text-tabular-code text-right">${o.personal_asignado || 0}</td>
-        <td class="px-space-md py-space-sm text-right"><button type="button" data-expediente="${o.id_obra}" class="w-10 h-10 inline-flex items-center justify-center rounded text-primary-container hover:bg-surface-container" aria-label="Ver expediente de ${o.nombre}" title="Ver expediente"><span class="material-symbols-outlined">folder_open</span></button></td>
+        <td class="px-space-md py-space-sm"><div class="flex justify-end gap-space-xs"><button type="button" data-expediente="${o.id_obra}" class="w-10 h-10 inline-flex items-center justify-center rounded text-primary-container hover:bg-surface-container" aria-label="Ver expediente de ${o.nombre}" title="Ver expediente"><span class="material-symbols-outlined">folder_open</span></button>${botonesAccion(o)}</div></td>
       </tr>`)}</tbody>
     </table></div>`;
 }
@@ -200,6 +211,14 @@ function abrirExpediente(id) {
         ${fila('Personal asignado', `${o.personal_asignado || 0} personas`)}
         ${fila('Registros de material', o.materiales_registrados || 0)}</dl>
     </section>
+    <section class="flex flex-col sm:flex-row gap-space-sm" aria-label="Acciones de la obra">
+      <button type="button" data-editar="${o.id_obra}" class="flex-1 h-12 md:h-10 px-space-md inline-flex items-center justify-center gap-space-xs rounded border border-slate-300 bg-white hover:bg-slate-50 text-primary-container text-label-md">
+        <span class="material-symbols-outlined text-[20px]">edit</span>Editar</button>
+      ${o.estado !== 'Terminada' ? html`<button type="button" data-cerrar-obra="${o.id_obra}" class="flex-1 h-12 md:h-10 px-space-md inline-flex items-center justify-center gap-space-xs rounded bg-primary-container hover:bg-nav text-white text-label-md">
+        <span class="material-symbols-outlined text-[20px]">task_alt</span>Cerrar obra</button>` : ''}
+      <button type="button" data-eliminar="${o.id_obra}" class="h-12 md:h-10 px-space-md inline-flex items-center justify-center gap-space-xs rounded border border-peligro-borde text-peligro-texto hover:bg-peligro-tinte text-label-md">
+        <span class="material-symbols-outlined text-[20px]">delete</span>Eliminar</button>
+    </section>
     <section class="flex flex-col gap-space-sm"><h3 class="text-label-sm uppercase text-on-surface-variant">Detalle</h3>
       ${pendiente('Cuadrilla asignada', 'groups', 'ASIGNACION_OBRAS')}
       ${pendiente('Bitácoras y evidencias', 'photo_camera', 'BITACORAS')}
@@ -219,14 +238,65 @@ function cerrarExpediente() {
 }
 
 /* =====================================================================
- * Modal: alta de obra (validación en cliente, sin envío)
+ * Modal: alta y edición de obra
  * ===================================================================== */
-function abrirModal() {
+
+// Abre el formulario vacío (obra nueva) o con los datos de una obra existente (edición)
+function abrirModal(obra = null) {
   focoPrevio = document.activeElement;
   $('form-obra').reset();
   limpiarErrores();
+  estado.editando = obra ? obra.id_obra : null;
+  $('modal-etiqueta').textContent = obra ? codigo(obra) : 'Nueva obra';
+  $('modal-titulo').textContent = obra ? 'Editar obra' : 'Alta de nueva obra';
+  if (obra) {
+    $('obra-nombre').value = obra.nombre || '';
+    $('obra-cliente').value = obra.id_cliente != null ? String(obra.id_cliente) : '';
+    $('obra-presupuesto').value = obra.presupuesto ?? '';
+    $('obra-fecha').value = obra.fecha_inicio || ''; // Ya llega como "AAAA-MM-DD", el formato que pide el campo de fecha
+    $('obra-estado').value = obra.estado || 'Cotizada';
+    $('obra-direccion').value = obra.direccion || '';
+  }
   $('modal-obra').classList.replace('hidden', 'flex');
   $('obra-nombre').focus();
+}
+
+// Convierte una obra del listado en los datos que espera el servidor al guardar
+const datosDeObra = (o) => ({
+  nombre: o.nombre, direccion: o.direccion, presupuesto: o.presupuesto,
+  fecha_inicio: o.fecha_inicio, estado: o.estado, id_cliente: o.id_cliente,
+});
+
+// Cierra una obra cambiando su estado a 'Terminada'
+async function cerrarObra(id) {
+  const o = estado.obras.find((x) => String(x.id_obra) === String(id));
+  if (!o) return;
+  const ok = await confirmar({
+    titulo: '¿Cerrar esta obra?', textoBoton: 'Cerrar obra', tono: 'info',
+    mensaje: `"${o.nombre}" pasará a estado Terminada. Podrás cambiarlo después desde Editar.`,
+  });
+  if (!ok) return;
+  const r = await api.actualizarObra(o.id_obra, { ...datosDeObra(o), estado: 'Terminada' });
+  if (!r.ok) { mostrarAviso(r.error, 'peligro'); return; }
+  mostrarAviso('Obra cerrada.', 'ok');
+  cerrarExpediente();
+  await cargar();
+}
+
+// Pide confirmación y borra la obra. Si tiene historial, el servidor lo impide (409) y se muestra el motivo.
+async function eliminarObra(id) {
+  const o = estado.obras.find((x) => String(x.id_obra) === String(id));
+  if (!o) return;
+  const ok = await confirmar({
+    titulo: '¿Eliminar esta obra?',
+    mensaje: `Se borrará "${o.nombre}". Esta acción no se puede deshacer. Si la obra ya tiene personal, préstamos o materiales registrados no se podrá eliminar.`,
+  });
+  if (!ok) return;
+  const r = await api.eliminarObra(o.id_obra);
+  if (!r.ok) { mostrarAviso(r.error, 'peligro'); return; }
+  mostrarAviso('Obra eliminada.', 'ok');
+  cerrarExpediente();
+  await cargar();
 }
 
 function cerrarModal() {
@@ -273,17 +343,24 @@ async function guardarObra(e) {
     estado: $('obra-estado').value,
     id_cliente: Number(idCliente),
   };
-  const r = await api.crearObra(datos);
-  if (r.pendiente) {
-    pintar($('obra-resultado'), html`<div class="flex items-start gap-space-sm p-space-md rounded border bg-aviso-tinte text-aviso-texto border-aviso-borde text-body-md">
-      <span class="material-symbols-outlined text-[20px]">schedule</span>
-      <p class="flex-1"><strong>Datos válidos.</strong> Funcionalidad pendiente de endpoint: la obra no se guardó en la base de datos (falta POST /api/obras).</p></div>`);
+  // Desactiva el botón mientras se guarda para evitar registros dobles
+  const boton = $('btn-guardar-obra');
+  boton.disabled = true;
+  const r = estado.editando ? await api.actualizarObra(estado.editando, datos) : await api.crearObra(datos);
+  boton.disabled = false;
+
+  // Si el servidor rechaza los datos, muestra su mensaje dentro del formulario sin cerrarlo
+  if (!r.ok) {
+    pintar($('obra-resultado'), html`<div class="flex items-start gap-space-sm p-space-md rounded border bg-peligro-tinte text-peligro-texto border-peligro-borde text-body-md">
+      <span class="material-symbols-outlined text-[20px]">error</span><p class="flex-1">${r.error}</p></div>`);
     $('obra-resultado').classList.remove('hidden');
     $('obra-resultado').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    mostrarAviso('Validación correcta. El alta de obras está pendiente de endpoint.', 'proceso');
-  } else if (!r.ok) {
-    mostrarAviso(r.error, 'peligro');
+    return;
   }
+  mostrarAviso(estado.editando ? 'Obra actualizada.' : 'Obra registrada.', 'ok');
+  cerrarModal();
+  cerrarExpediente();
+  await cargar();
 }
 
 /* =====================================================================
@@ -297,12 +374,21 @@ function iniciar() {
   $('f-estado').addEventListener('change', (e) => { estado.fEstado = e.target.value; pintarListado(); });
   $('f-cliente').addEventListener('change', (e) => { estado.fCliente = e.target.value; pintarListado(); });
   document.querySelectorAll('[data-vista]').forEach((b) => b.addEventListener('click', () => { estado.vista = b.dataset.vista; pintarListado(); }));
-  $('listado').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-expediente]');
-    if (b) abrirExpediente(b.dataset.expediente);
-  });
+  // Un solo "escucha" para los botones del listado y del expediente: ver, editar, cerrar y eliminar
+  const alClicAccion = (e) => {
+    const b = e.target.closest('[data-expediente], [data-editar], [data-eliminar], [data-cerrar-obra]');
+    if (!b) return;
+    if (b.dataset.expediente) abrirExpediente(b.dataset.expediente);
+    else if (b.dataset.editar) {
+      const o = estado.obras.find((x) => String(x.id_obra) === b.dataset.editar);
+      if (o) { cerrarExpediente(); abrirModal(o); }
+    } else if (b.dataset.eliminar) eliminarObra(b.dataset.eliminar);
+    else if (b.dataset.cerrarObra) cerrarObra(b.dataset.cerrarObra);
+  };
+  $('listado').addEventListener('click', alClicAccion);
+  $('drawer-cuerpo').addEventListener('click', alClicAccion);
 
-  $('btn-nueva').addEventListener('click', abrirModal);
+  $('btn-nueva').addEventListener('click', () => abrirModal());
   $('form-obra').addEventListener('submit', guardarObra);
   document.querySelectorAll('[data-cerrar-modal]').forEach((b) => b.addEventListener('click', cerrarModal));
   $('modal-obra').addEventListener('click', (e) => { if (e.target === $('modal-obra')) cerrarModal(); });
@@ -317,6 +403,11 @@ function iniciar() {
   cargar().then(() => {
     // dashboard.html enlaza con obras.html?nueva=1 para abrir el formulario.
     if (new URLSearchParams(location.search).get('nueva') === '1') abrirModal();
+    // clientes.html enlaza con obras.html?cliente=ID para ver solo las obras de ese cliente
+    const idCliente = new URLSearchParams(location.search).get('cliente');
+    if (idCliente && estado.clientes.some((c) => String(c.id_cliente) === idCliente)) {
+      $('f-cliente').value = idCliente; estado.fCliente = idCliente; pintarListado();
+    }
   });
 }
 

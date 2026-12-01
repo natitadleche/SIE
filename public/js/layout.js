@@ -18,7 +18,7 @@ const MENU = [
     { id: 'obras', texto: 'Obras e Instalaciones', icono: 'precision_manufacturing', href: 'obras.html' },
     { id: 'bitacoras', texto: 'Bitácoras y Evidencias', icono: 'fact_check' }, // Sin página asignada = Aparece bloqueado como "Próximamente"
     { id: 'personal', texto: 'Personal y Cuadrillas', icono: 'group', href: 'personal.html' },
-    { id: 'clientes', texto: 'Clientes y Contratos', icono: 'handshake' },
+    { id: 'clientes', texto: 'Clientes', icono: 'handshake', href: 'clientes.html' },
   ] },
   { grupo: 'Logística e inventarios', items: [
     { id: 'herramientas', texto: 'Herramientas y Equipos', icono: 'construction' },

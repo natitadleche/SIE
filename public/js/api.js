@@ -143,6 +143,31 @@ export async function crearObra(datos) {
   return r;
 }
 
+// Guarda los cambios de una obra (también sirve para cerrarla con estado 'Terminada')
+export async function actualizarObra(id, datos) {
+  return solicitar(`/api/obras/${encodeURIComponent(id)}`, { metodo: 'PUT', cuerpo: datos });
+}
+
+// Borra una obra (el servidor lo impide si ya tiene historial)
+export async function eliminarObra(id) {
+  return solicitar(`/api/obras/${encodeURIComponent(id)}`, { metodo: 'DELETE' });
+}
+
+// Registra un cliente nuevo
+export async function crearCliente(datos) {
+  return solicitar('/api/clientes', { metodo: 'POST', cuerpo: datos });
+}
+
+// Guarda los cambios de un cliente
+export async function actualizarCliente(id, datos) {
+  return solicitar(`/api/clientes/${encodeURIComponent(id)}`, { metodo: 'PUT', cuerpo: datos });
+}
+
+// Borra un cliente (el servidor lo impide si tiene obras)
+export async function eliminarCliente(id) {
+  return solicitar(`/api/clientes/${encodeURIComponent(id)}`, { metodo: 'DELETE' });
+}
+
 // Consulta cuántos empleados hay en total y cuántos saben conducir
 export async function resumenPlantilla() {
   const r = await solicitar('/api/personal/resumen');
