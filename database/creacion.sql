@@ -20,7 +20,7 @@ CREATE TABLE CLIENTES (
 CREATE TABLE USUARIOS (
     id_usuario INT AUTO_INCREMENT PRIMARY KEY,
     nombre VARCHAR(150) NOT NULL,
-    telefono VARCHAR(20),
+    telefono VARCHAR(20) UNIQUE, -- Único: el inicio de sesión busca al usuario por su teléfono
     contacto_emergencia VARCHAR(150),
     sabe_manejar BOOLEAN DEFAULT FALSE,
     password VARCHAR(255) NOT NULL,
@@ -156,7 +156,7 @@ SELECT
 FROM USUARIOS u
 JOIN ASIGNACION_OBRAS ao ON u.id_usuario = ao.id_usuario
 JOIN OBRAS o ON ao.id_obra = o.id_obra
-LEFT JOIN PRESTAMO_HERRAMIENTAS ph ON u.id_usuario = ph.id_usuario AND o.id_obra = ph.id_obra
+LEFT JOIN PRESTAMO_HERRAMIENTAS ph ON u.id_usuario = ph.id_usuario AND o.id_obra = ph.id_obra AND ph.fecha_devolucion IS NULL
 LEFT JOIN HERRAMIENTAS h ON ph.id_herramienta = h.id_herramienta
 WHERE u.rol = 'Personal';
 

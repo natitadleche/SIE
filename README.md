@@ -37,7 +37,7 @@ El rol se guarda en `USUARIOS.rol`. Los trabajadores que se registran desde la a
 |---|---|
 | `JefeAdmin` | Todas las pantallas: Panel General, Mi Asistencia (con la pestaña *Monitor general*), Dashboard, Obras, Clientes, Personal, Herramientas, Materiales y Vehículos. |
 | `Admin` | Lo mismo que `JefeAdmin`. Hoy ambos roles tienen los mismos permisos en la aplicación. |
-| `Personal` | Solo **Panel General** (sus obras asignadas y las herramientas que se le han prestado) y **Mi Asistencia** (registrar entrada y salida, historial y métricas del mes). Si intenta abrir otra pantalla, se le regresa al inicio de sesión. |
+| `Personal` | Solo **Panel General** (sus obras asignadas y las herramientas que tiene prestadas) y **Mi Asistencia** (registrar entrada y salida, historial y métricas del mes). Si intenta abrir otra pantalla, se le regresa al inicio de sesión. |
 
 Los permisos por pantalla están en `PERMISOS` de `public/js/session.js`. Ver [Limitaciones conocidas](#limitaciones-conocidas): solo se aplican en el navegador.
 
@@ -46,7 +46,7 @@ Los permisos por pantalla están en `PERMISOS` de `public/js/session.js`. Ver [L
 | Módulo | Pantalla | Qué hace |
 |---|---|---|
 | Inicio de sesión | `index.html` | Entrada con teléfono y contraseña. |
-| Panel General | `panel.html` | Jefes: asistencia del día, obras con personal, herramientas sin devolver. Personal: sus obras asignadas y las herramientas que se le han prestado (desde `Vista_Mis_Asignaciones`). |
+| Panel General | `panel.html` | Jefes: asistencia del día, obras con personal, herramientas sin devolver. Personal: sus obras asignadas y las herramientas que tiene prestadas (desde `Vista_Mis_Asignaciones`). |
 | Mi Asistencia | `asistencia.html` | Registro de entrada y salida, obra asignada hoy, historial y horas del mes. Los jefes tienen además el monitor general de asistencia. |
 | Dashboard | `dashboard.html` | Totales, presupuesto por obra, asistencia de la última semana, materiales más usados en el mes, herramientas por estado, actividad reciente y préstamos sin devolver. |
 | Obras | `obras.html` | CRUD de obras, cierre de obra (estado `Terminada`) y expediente con cuadrilla, materiales y préstamos de cada obra. |
@@ -159,7 +159,7 @@ erDiagram
     USUARIOS {
         INT id_usuario PK
         VARCHAR nombre "150, NOT NULL"
-        VARCHAR telefono "20"
+        VARCHAR telefono UK "20, UNIQUE (usuario de login)"
         VARCHAR contacto_emergencia "150"
         BOOLEAN sabe_manejar "DEFAULT FALSE"
         VARCHAR password "255, NOT NULL"
@@ -244,7 +244,7 @@ Ninguna llave foránea tiene `ON DELETE CASCADE`: MySQL rechaza borrar un regist
 
 | Vista | Para quién | Qué entrega | La usa |
 |---|---|---|---|
-| `Vista_Mis_Asignaciones` | Personal | Obras asignadas a cada trabajador de rol `Personal` (fecha, obra, dirección) y las herramientas que se le han prestado para esa obra. La vista no filtra `fecha_devolucion`, así que también incluye préstamos ya devueltos. | `GET /api/trabajador/asignaciones` (Panel y Mi Asistencia) |
+| `Vista_Mis_Asignaciones` | Personal | Obras asignadas a cada trabajador de rol `Personal` (fecha, obra, dirección) y las herramientas que tiene prestadas para esa obra (solo préstamos sin devolver: `fecha_devolucion IS NULL`). | `GET /api/trabajador/asignaciones` (Panel y Mi Asistencia) |
 | `Vista_Control_Asistencia_Admin` | Administración | Cada asistencia con el empleado, horas, ubicación, la obra asignada ese día y el vehículo asignado ese día. | `GET /api/jefe/asistencia-obras` (Panel, Dashboard y Monitor general) |
 | `Vista_Dictamenes_Jefe` | Jefatura | Clientes con sus obras, presupuesto, estado y bitácoras. | Ninguna pantalla todavía (bitácoras no implementadas). |
 
@@ -260,14 +260,15 @@ Ninguna llave foránea tiene `ON DELETE CASCADE`: MySQL rechaza borrar un regist
 
 ## Reglas de negocio
 
-**Validación en el servidor.** Los módulos de Obras, Clientes, Herramientas, Préstamos, Vehículos, Asignaciones de vehículo, Materiales y Uso de materiales pasan por un validador común (`validarDatos` en `server.js`). Revisa campos obligatorios, tipos, largos máximos según `creacion.sql`, fechas reales (rechaza `2026-02-30`), decimales dentro de `DECIMAL(10,2)` y listas cerradas de estados. Cualquier error responde **400** con un mensaje claro. Algunos ejemplos:
+**Validación en el servidor.** El alta de trabajadores y los módulos de Obras, Clientes, Herramientas, Préstamos, Vehículos, Asignaciones de vehículo, Materiales y Uso de materiales pasan por un validador común (`validarDatos` en `server.js`). Revisa campos obligatorios, tipos, largos máximos según `creacion.sql`, fechas reales (rechaza `2026-02-30`), decimales dentro de `DECIMAL(10,2)` y listas cerradas de estados. Cualquier error responde **400** con un mensaje claro. Algunos ejemplos:
 
 - **Obra:** nombre de al menos 5 caracteres; estado `Cotizada`, `En Proceso` o `Terminada`. Para cerrar una obra se cambia su estado a `Terminada`.
 - **Cliente:** RFC con formato mexicano; teléfono solo con dígitos y `+ ( ) -`.
 - **Vehículo:** las placas se guardan en mayúsculas y no se pueden repetir (409).
 - **Uso de material:** cantidad mayor que 0 (mínimo 0.01) y fecha que no sea futura.
+- **Alta de trabajador:** nombre de al menos 3 caracteres, teléfono de 10 dígitos y contraseña de al menos 6 caracteres (sin recortar espacios). El teléfono es el usuario para iniciar sesión, por eso `USUARIOS.telefono` es `UNIQUE`: si ya existe, MySQL responde `ER_DUP_ENTRY` y la API contesta **409** "Ese teléfono ya está registrado."
 
-Las rutas originales de inicio de sesión, alta de trabajador y asistencia **no** usan este validador (ver [API](#api)).
+Las rutas originales de inicio de sesión y asistencia **no** usan este validador (ver [API](#api)).
 
 **Préstamo y devolución de herramientas, en transacción.** `POST /api/prestamos` y `PUT /api/prestamos/:id/devolver` hacen todos sus pasos dentro de una transacción (`pool.getConnection` + `beginTransaction`). Si un paso falla, se hace `rollback` y no queda nada a medias.
 
@@ -306,6 +307,12 @@ Probado con **MySQL Server 8.0** y **Node.js 24** en Windows 11.
 
 ### 2. Crear la base de datos (como `root`)
 
+> **Si ya tienes la base instalada**, primero bórrala. `creacion.sql` falla si las tablas ya existen. Los usuarios de MySQL usan `IF NOT EXISTS`, así que no se duplican.
+>
+> ```bat
+> "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" -u root -p -e "DROP DATABASE IF EXISTS ControlObrasSIE;"
+> ```
+
 `creacion.sql` crea la base `ControlObrasSIE`, las tablas, las vistas, el procedimiento, dos cuentas iniciales y **tres usuarios de MySQL con sus permisos** (`CREATE USER` y `GRANT`). Por eso hay que ejecutarlo con `root` (o con una cuenta que tenga permiso de crear usuarios).
 
 Abre **Símbolo del sistema (cmd)** en la carpeta del proyecto. En PowerShell el operador `<` no funciona igual.
@@ -324,8 +331,6 @@ cd C:\ruta\a\SIE
 ```bat
 "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe" -u root -p --default-character-set=utf8mb4 < database\datos_prueba.sql
 ```
-
-Para empezar de cero, ejecuta `DROP DATABASE ControlObrasSIE;` y repite los pasos 2 y 3. `creacion.sql` falla si las tablas ya existen. Los usuarios de MySQL usan `IF NOT EXISTS`, así que no se duplican.
 
 ### 4. Instalar dependencias y arrancar
 
@@ -369,7 +374,7 @@ Base: `http://localhost:3000/api`. Todas las rutas responden JSON y pueden respo
 | Método | Ruta | Descripción | Respuestas |
 |---|---|---|---|
 | POST | `/api/login` | Inicia sesión con `{ telefono, password }`; regresa `{ id_usuario, nombre, rol }`. | 200, 401 |
-| POST | `/api/registrar` | Alta de trabajador con el procedimiento `RegistrarTrabajador` (rol `Personal`). Valida solo en el frontend. | 200, 500 |
+| POST | `/api/registrar` | Alta de trabajador `{ nombre, telefono, contacto, sabe_manejar, password }` con el procedimiento `RegistrarTrabajador` (rol `Personal`). | 201, 400, 409 (teléfono ya registrado) |
 | GET | `/api/personal` | Lista de usuarios, sin contraseñas. | 200 |
 | GET | `/api/personal/resumen` | Total de usuarios, cuántos saben manejar y conteo por rol (`por_rol`). | 200 |
 

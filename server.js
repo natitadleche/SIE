@@ -27,12 +27,14 @@ function fechaLocalHoy() {
 
 // Revisa los datos de un formulario contra una lista de reglas (obligatorio, tipo, largo máximo, etc.).
 // Si algo está mal regresa { error: "mensaje claro" }; si todo está bien regresa { datos } ya limpios.
-// Tipos: 'texto', 'entero' (id mayor a 0), 'decimal', 'fecha' (AAAA-MM-DD) y 'opcion' (de una lista fija).
+// Tipos: 'texto', 'entero' (id mayor a 0), 'decimal', 'fecha' (AAAA-MM-DD), 'opcion' (de una lista fija)
+// y 'booleano' (true/false o 1/0; se guarda como 1/0).
+// Opción sinRecortar: no quita los espacios del inicio y del final (para contraseñas).
 function validarDatos(entrada, reglas) {
     const datos = {};
     for (const [campo, r] of Object.entries(reglas)) {
         let valor = (entrada || {})[campo];
-        if (typeof valor === 'string') valor = valor.trim();
+        if (typeof valor === 'string' && !r.sinRecortar) valor = valor.trim();
 
         // Campo vacío: error si es obligatorio; si no, se guarda como NULL
         if (valor === undefined || valor === null || valor === '') {
@@ -64,6 +66,9 @@ function validarDatos(entrada, reglas) {
             if (!d || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3]) {
                 return { error: `El campo "${r.etiqueta}" debe ser una fecha válida (AAAA-MM-DD).` };
             }
+        } else if (r.tipo === 'booleano') {
+            if (![true, false, 1, 0, '1', '0', 'true', 'false'].includes(valor)) return { error: `El campo "${r.etiqueta}" debe ser sí o no.` };
+            valor = [true, 1, '1', 'true'].includes(valor) ? 1 : 0;
         } else if (r.tipo === 'opcion') {
             if (!r.opciones.includes(valor)) return { error: `El campo "${r.etiqueta}" debe ser uno de: ${r.opciones.join(', ')}.` };
         }
@@ -162,14 +167,30 @@ app.post('/api/login', (req, res) => {
     });
 });
 
-// Guarda los datos de un trabajador nuevo en la base de datos
+// Reglas del alta de trabajador: las mismas que revisa el formulario de personal.html
+// (columnas de USUARIOS en creacion.sql; el teléfono es su usuario para iniciar sesión)
+const REGLAS_TRABAJADOR = {
+    nombre:       { etiqueta: 'Nombre completo', tipo: 'texto', requerido: true, min: 3, max: 150 },
+    telefono:     { etiqueta: 'Teléfono', tipo: 'texto', requerido: true, max: 20 },
+    contacto:     { etiqueta: 'Contacto de emergencia', tipo: 'texto', max: 150 },
+    sabe_manejar: { etiqueta: 'Sabe manejar', tipo: 'booleano' },
+    password:     { etiqueta: 'Contraseña', tipo: 'texto', requerido: true, min: 6, max: 255, sinRecortar: true },
+};
+
+// Guarda los datos de un trabajador nuevo en la base de datos.
+// El procedimiento RegistrarTrabajador le asigna siempre el rol 'Personal'.
 app.post('/api/registrar', (req, res) => {
-    const { nombre, telefono, contacto, sabe_manejar, password } = req.body;
+    const v = validarDatos(req.body, REGLAS_TRABAJADOR);
+    if (v.error) return res.status(400).json({ success: false, message: v.error });
+    const { nombre, telefono, contacto, sabe_manejar, password } = v.datos;
+    if (!/^\d{10}$/.test(telefono)) return res.status(400).json({ success: false, message: 'El teléfono debe tener 10 dígitos.' });
     const query = "CALL RegistrarTrabajador(?, ?, ?, ?, ?)";
-    
-    db.query(query, [nombre, telefono, contacto, sabe_manejar, password], (err) => {
-        if (err) return res.status(500).json({ success: false, message: "Error al crear cuenta" });
-        res.json({ success: true, message: "Trabajador registrado exitosamente." });
+
+    db.query(query, [nombre, telefono, contacto, sabe_manejar || 0, password], (err) => {
+        // USUARIOS.telefono es UNIQUE: si el teléfono ya existe, MySQL responde ER_DUP_ENTRY
+        if (err && err.code === 'ER_DUP_ENTRY') return res.status(409).json({ success: false, message: 'Ese teléfono ya está registrado.' });
+        if (err) return responderErrorBD(res, err, 'registrar al trabajador');
+        res.status(201).json({ success: true, message: 'Trabajador registrado exitosamente.' });
     });
 });
 
